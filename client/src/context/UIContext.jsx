@@ -13,6 +13,8 @@ export const UIProvider = ({ children }) => {
   const [notifications, setNotifications] = useState([]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isFocusMode, setIsFocusMode] = useState(false);
+  const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
+  const [feedbackContext, setFeedbackContext] = useState(null);
   const timeoutRef = useRef(null);
   const pollIntervalRef = useRef(null);
   const notifPollIntervalRef = useRef(null);
@@ -50,6 +52,8 @@ export const UIProvider = ({ children }) => {
     } else {
       setBackgroundTasks([]);
       setNotifications([]);
+      setIsFeedbackOpen(false);
+      setFeedbackContext(null);
     }
   }, [fetchTasks, fetchNotifications, user]);
 
@@ -170,6 +174,23 @@ export const UIProvider = ({ children }) => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
   }, []);
 
+  const openFeedback = useCallback((context = null) => {
+    setFeedbackContext(context);
+    setIsFeedbackOpen(true);
+  }, []);
+
+  const closeFeedback = useCallback(() => {
+    setIsFeedbackOpen(false);
+    setFeedbackContext(null);
+  }, []);
+
+  const toggleFeedback = useCallback(() => {
+    setIsFeedbackOpen((prev) => {
+      if (prev) setFeedbackContext(null);
+      return !prev;
+    });
+  }, []);
+
   return (
     <UIContext.Provider value={{ 
       isGlobalLoading, 
@@ -189,7 +210,12 @@ export const UIProvider = ({ children }) => {
       sidebarCollapsed,
       setSidebarCollapsed,
       isFocusMode,
-      setIsFocusMode
+      setIsFocusMode,
+      isFeedbackOpen,
+      feedbackContext,
+      openFeedback,
+      closeFeedback,
+      toggleFeedback
     }}>
       {children}
     </UIContext.Provider>

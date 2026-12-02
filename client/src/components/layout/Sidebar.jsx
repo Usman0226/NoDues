@@ -9,8 +9,6 @@ import {
   Shield, History, ChevronRight, UserCheck,
   Building2, AlertTriangle, Layers, X, GraduationCap, Inbox, MessageSquarePlus, MessageSquare, Wand2
 } from 'lucide-react';
-import { useFeedback } from '../../hooks/useFeedback';
-import FeedbackModal from '../Feedback/FeedbackModal';
 import { formatRole } from '../../utils/formatters';
 import { useSetupWizardFlag } from '../../hooks/useFeatureFlag';
 
@@ -161,10 +159,9 @@ const SidebarSection = ({ section, collapsed, location, onMobileClose, isExpande
 };
 
 const Sidebar = ({ mobileOpen, onMobileClose }) => {
-  const { sidebarCollapsed: collapsed } = useUI();
+  const { sidebarCollapsed: collapsed, openFeedback } = useUI();
   const { user } = useAuth();
   const location = useLocation();
-  const { isFeedbackOpen, openFeedback, closeFeedback } = useFeedback();
   const { isEnabled: wizardEnabled } = useSetupWizardFlag();
   const navItems = useMemo(() => {
     const baseConfig = NAV_CONFIG[user?.role] || [];
@@ -264,7 +261,10 @@ const Sidebar = ({ mobileOpen, onMobileClose }) => {
         {/* Give Feedback Item */}
         <button
           type="button"
-          onClick={openFeedback}
+          onClick={() => {
+            onMobileClose?.();
+            openFeedback({ source: 'sidebar' });
+          }}
           className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 group border border-transparent text-indigo-100/55 hover:bg-indigo-500/10 hover:text-white hover:border-indigo-500/20 mt-4`}
         >
           <MessageSquarePlus size={18} className="shrink-0 text-indigo-100/55 group-hover:text-white" />
@@ -327,7 +327,6 @@ const Sidebar = ({ mobileOpen, onMobileClose }) => {
           </div>
         )}
       </AnimatePresence>
-      <FeedbackModal isOpen={isFeedbackOpen} onClose={closeFeedback} />
     </>
   );
 };

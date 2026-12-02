@@ -8,6 +8,9 @@ const STATUS_MAP = {
   has_dues:     { bg: 'bg-red-400/10', text: 'text-red-600', dot: 'bg-red-500', border: 'border-red-500/20', label: 'Has Dues' },
   hod_override: { bg: 'bg-indigo-400/10', text: 'text-indigo-600', dot: 'bg-indigo-500', border: 'border-indigo-500/20', label: 'HoD Cleared' },
   not_submitted: { bg: 'bg-slate-400/10', text: 'text-slate-600', dot: 'bg-slate-500', border: 'border-slate-500/20', label: 'Not Submitted' },
+  open:         { bg: 'bg-sky-400/10', text: 'text-sky-600', dot: 'bg-sky-500', border: 'border-sky-500/20', label: 'Open' },
+  'in-review':  { bg: 'bg-amber-400/10', text: 'text-amber-600', dot: 'bg-amber-500', border: 'border-amber-500/20', label: 'In Review' },
+  closed:       { bg: 'bg-emerald-400/10', text: 'text-emerald-600', dot: 'bg-emerald-500', border: 'border-emerald-500/20', label: 'Resolved' },
 };
 
 const Badge = ({ status, children, className = '' }) => {

@@ -358,16 +358,61 @@ const MemoizedClearanceCard = React.memo(({
 });
 
 
+const FEEDBACK_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
+
 const StudentStatus = () => {
   const { requestId } = useParams();
   const isHistoryMode = !!requestId;
-  const { showGlobalLoader } = useUI();
-  const { user: _user } = useAuth();
+  const { showGlobalLoader, openFeedback } = useUI();
   const [activeFilter, setActiveFilter] = React.useState('all');
   const [submissionModal, setSubmissionModal] = React.useState({ open: false, item: null });
   const [submitting, setSubmitting] = React.useState(false);
   const [formData, setFormData] = React.useState({});
-  const {user} = useAuth();
+  const { user } = useAuth();
+  const feedbackPromptedRef = React.useRef(false);
+
+  const maybePromptFeedback = React.useCallback((source, promptText) => {
+    const uid = user?.userId || user?._id;
+    if (!uid || feedbackPromptedRef.current) return;
+
+    const storageKey = `nds_feedback_last_prompt_${uid}`;
+    try {
+      const lastPrompt = Number(localStorage.getItem(storageKey) || 0);
+      if (Date.now() - lastPrompt < FEEDBACK_COOLDOWN_MS) return;
+      localStorage.setItem(storageKey, String(Date.now()));
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+
+    feedbackPromptedRef.current = true;
+    toast.custom((t) => (
+      <div className="max-w-sm w-full bg-white border border-indigo-100 rounded-2xl shadow-xl p-4 flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs font-black text-navy uppercase tracking-wider">Quick Feedback?</p>
+          <p className="text-xs text-zinc-500 mt-0.5 leading-snug">{promptText}</p>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => toast.dismiss(t.id)}
+            className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400 hover:text-zinc-600 cursor-pointer"
+          >
+            Later
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              toast.dismiss(t.id);
+              openFeedback({ source, promptText });
+            }}
+            className="px-3 py-1.5 rounded-full bg-indigo-600 text-white text-[10px] font-black uppercase tracking-wider hover:bg-indigo-700 transition-colors cursor-pointer"
+          >
+            Rate
+          </button>
+        </div>
+      </div>
+    ), { duration: 8000, id: `feedback-prompt-${source}` });
+  }, [openFeedback, user]);
 
   const apiFunc = React.useCallback(() => getStudentStatus(requestId), [requestId]);
   const apiOptions = React.useMemo(() => ({ 
@@ -559,6 +604,7 @@ const StudentStatus = () => {
       toast.success('Submitted to coordinator');
       setSubmissionModal({ open: false, item: null });
       handleRefresh('silent');
+      maybePromptFeedback('cocurricular_submit', 'How was the submission experience?');
     } catch (err) {
       toast.error(err?.message || 'Submission failed');
     } finally {
@@ -573,6 +619,15 @@ const StudentStatus = () => {
   }).length;
   
   const totalCount = approvals.length;
+
+  React.useEffect(() => {
+    if (!isHistoryMode && totalCount > 0 && clearedCount === totalCount) {
+      const timer = setTimeout(() => {
+        maybePromptFeedback('clearance_complete', 'Congrats on 100% clearance! Mind rating NoDues?');
+      }, 1500);
+      return () => clearTimeout(timer);
+    }
+  }, [clearedCount, totalCount, isHistoryMode, maybePromptFeedback]);
 
   if ((loading || !data) && !error) {
     return (

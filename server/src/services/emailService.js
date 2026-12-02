@@ -284,15 +284,32 @@ export const sendMail = async ({ to, subject, html, role = 'system', triggeredBy
   }
 };
 
+const escapeHtml = (value) => {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
+
 export const sendFeedbackEmail = async (feedbackData, user) => {
   const adminEmail = process.env.ADMIN_EMAIL || 'chandrakant@nodues.com';
-  const { rating, description, page, userAgent } = feedbackData;
+  const rawRating = Number(feedbackData?.rating);
+  const rating = Number.isInteger(rawRating) ? Math.min(5, Math.max(1, rawRating)) : 5;
+  const description = escapeHtml(feedbackData?.description || '');
+  const page = escapeHtml(feedbackData?.page || '/');
+  const userAgent = escapeHtml(feedbackData?.userAgent || 'Unknown');
+  const userName = escapeHtml(user?.name || 'User');
+  const userRole = escapeHtml(user?.role || 'user');
+  const userIdentifier = escapeHtml(user?.rollNo || user?.email || 'N/A');
   
   const stars = '★'.repeat(rating) + '☆'.repeat(5 - rating);
   const ratingColors = ['#ef4444', '#f97316', '#eab308', '#84cc16', '#22c55e'];
   const ratingColor = ratingColors[rating - 1] || '#2563eb';
 
-  const subject = `[Feedback ${rating}/5] New Rating Received - From ${user.name}`;
+  const subject = `[Feedback ${rating}/5] New Rating Received - From ${user?.name || 'User'}`;
   const html = `
     <div style="font-family: 'Inter', system-ui, -apple-system, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden; color: #1f2937;">
       <div style="background: #2563eb; padding: 24px; color: white;">
@@ -314,15 +331,15 @@ export const sendFeedbackEmail = async (feedbackData, user) => {
         <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
           <tr>
             <td style="padding: 8px 0; color: #6b7280; width: 120px;">Submitted By</td>
-            <td style="padding: 8px 0; font-weight: 500;">${user.name}</td>
+            <td style="padding: 8px 0; font-weight: 500;">${userName}</td>
           </tr>
           <tr>
             <td style="padding: 8px 0; color: #6b7280;">Role</td>
-            <td style="padding: 8px 0; font-weight: 500; text-transform: capitalize;">${user.role}</td>
+            <td style="padding: 8px 0; font-weight: 500; text-transform: capitalize;">${userRole}</td>
           </tr>
           <tr>
             <td style="padding: 8px 0; color: #6b7280;">Identifier</td>
-            <td style="padding: 8px 0; font-weight: 500;">${user.rollNo || user.email}</td>
+            <td style="padding: 8px 0; font-weight: 500;">${userIdentifier}</td>
           </tr>
           <tr>
             <td style="padding: 8px 0; color: #6b7280;">Page</td>
@@ -332,7 +349,7 @@ export const sendFeedbackEmail = async (feedbackData, user) => {
       </div>
 
       <div style="padding: 16px 24px; background: #f9fafb; border-top: 1px solid #e5e7eb; font-size: 12px; color: #9ca3af;">
-        <p style="margin: 0;">User Agent: ${userAgent || 'Unknown'}</p>
+        <p style="margin: 0;">User Agent: ${userAgent}</p>
         <p style="margin: 4px 0 0 0;">Timestamp: ${new Date().toLocaleString()}</p>
       </div>
     </div>
@@ -343,7 +360,7 @@ export const sendFeedbackEmail = async (feedbackData, user) => {
     subject,
     html,
     role: 'admin',
-    triggeredBy: (user._id || user.userId || 'anonymous').toString()
+    triggeredBy: (user?._id || user?.userId || 'anonymous').toString()
   });
 };
 

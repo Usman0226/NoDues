@@ -157,6 +157,41 @@ export const importLimiter = rateLimit({
 });
 
 
+export const feedbackLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => {
+    if (req.user?.userId || req.user?.id || req.user?._id) {
+      return `feedback_usr:${req.user.userId || req.user.id || req.user._id}`;
+    }
+    const decoded = getDecodedToken(req);
+    if (decoded?.userId) {
+      return `feedback_usr:${decoded.userId}`;
+    }
+    return `feedback_ip:${ipKeyGenerator(req.ip || req.socket?.remoteAddress || 'unknown')}`;
+  },
+  message: {
+    success: false,
+    error: {
+      code: 'RATE_001',
+      message: 'You have submitted feedback recently. Please wait a few minutes before submitting again.',
+      statusCode: 429
+    }
+  },
+  handler: (req, res, next, options) => {
+    logger.warn('Feedback rate limit exceeded', {
+      ip: req.ip,
+      actor: req.user?.userId || req.user?._id || 'anonymous',
+      path: req.path
+    });
+    res.set('Retry-After', String(Math.ceil(options.windowMs / 1000)));
+    res.status(options.statusCode).send(options.message);
+  },
+  skip: () => process.env.NODE_ENV === 'test'
+});
+
 export const healthLimiter = rateLimit({
   windowMs: 1 * 60 * 1000, 
   max: 60,

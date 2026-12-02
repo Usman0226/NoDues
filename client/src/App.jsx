@@ -22,7 +22,6 @@ import {
   Home
 } from 'lucide-react';
 
-import { useFeedback } from './hooks/useFeedback';
 import FeedbackModal from './components/Feedback/FeedbackModal';
 
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -132,7 +131,7 @@ const StudentLayout = () => (
 
 const StudentNavRight = () => {
   const { user, logout } = useAuth();
-  const { isFeedbackOpen, openFeedback, closeFeedback } = useFeedback();
+  const { openFeedback } = useUI();
 
   return (
     <div className="flex items-center gap-2">
@@ -155,7 +154,8 @@ const StudentNavRight = () => {
         </Link>
         
         <button
-          onClick={openFeedback}
+          type="button"
+          onClick={() => openFeedback({ source: 'student_nav' })}
           className="hidden p-2 rounded-xl text-white/60 hover:text-white hover:bg-white/10 transition-all group relative"
           title="Give Feedback"
           aria-label="Give Feedback"
@@ -174,8 +174,6 @@ const StudentNavRight = () => {
       <button onClick={logout} className="px-4 py-2 rounded-xl bg-white/10 border border-white/20 text-white text-[10px] font-black uppercase tracking-[0.18em] hover:bg-status-rejected hover:border-status-rejected transition-all active:scale-95 shadow-lg shadow-black/20">
         Logout
       </button>
-
-      <FeedbackModal isOpen={isFeedbackOpen} onClose={closeFeedback} />
     </div>
   );
 };
@@ -188,7 +186,7 @@ const RoleRedirect = () => {
 };
 
 const AppContent = () => {
-  const { isGlobalLoading, loadingMessage } = useUI();
+  const { isGlobalLoading, loadingMessage, isFeedbackOpen, closeFeedback, feedbackContext } = useUI();
   const { user, loading: authLoading } = useAuth();
 
   if (authLoading) {
@@ -204,6 +202,11 @@ const AppContent = () => {
       {isGlobalLoading && <PageSpinner message={loadingMessage} />}
       <ScrollToTop />
       {user && <FeedbackButton />}
+      <FeedbackModal
+        isOpen={isFeedbackOpen && Boolean(user) && !user.mustChangePassword}
+        onClose={closeFeedback}
+        context={feedbackContext}
+      />
       <Toaster 
         position="top-right"
         containerStyle={{ top: 40, right: 40 }}
