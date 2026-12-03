@@ -1,4 +1,5 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
@@ -86,16 +87,30 @@ if (process.env.NODE_ENV !== 'production') {
   app.use(morgan('dev'));
 }
 
-app.get('/api/health', (_req, res) => {
-  res.status(200).json({
-    success: true,
+const healthCheckHandler = (_req, res) => {
+  const dbReady = mongoose.connection.readyState === 1;
+  const statusCode = dbReady ? 200 : 503;
+  const provider = process.env.SERVER_PROVIDER || (process.env.RENDER ? 'render' : 'local');
+
+  res.status(statusCode).json({
+    success: dbReady,
+    status: dbReady ? 'ok' : 'down',
+    timestamp: new Date().toISOString(),
+    checks: {
+      db: dbReady ? 'ok' : 'error',
+    },
     data: {
-      status:    'healthy',
-      timestamp: Date.now(),  
-      env:       process.env.NODE_ENV || 'development',
+      status: dbReady ? 'healthy' : 'unhealthy',
+      provider,
+      timestamp: Date.now(),
+      env: process.env.NODE_ENV || 'development',
+      uptimeSec: Math.floor(process.uptime()),
     },
   });
-});
+};
+
+app.get('/health', healthLimiter, healthCheckHandler);
+app.get('/api/health', healthLimiter, healthCheckHandler);
 
 
 app.use('/api', apiLimiter);

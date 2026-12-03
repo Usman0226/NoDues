@@ -70,7 +70,7 @@ const PageWrapper = ({
                   <div className="flex items-center gap-2 pt-0.5">
                     <div className="h-0.5 w-4 bg-gold rounded-full shrink-0" />
                     <div className="text-xs font-semibold text-muted-foreground tracking-wide">
-                      {subtitle}
+                      {/* {subtitle} */}
                     </div>
                   </div>
                 )}

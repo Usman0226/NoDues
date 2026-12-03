@@ -1,43 +1,45 @@
-set -e
+#!/usr/bin/env bash
+set -euo pipefail
 
-echo "🚀 Starting NoDues Azure VM Setup (B2s Optimized)"
+echo "Starting NoDues Azure VM Setup (Ubuntu 24.04 LTS)"
 
-# 1. Update & Install Docker
-echo "📦 Installing Docker..."
-sudo apt-get update
-sudo apt-get install -y apt-transport-https ca-certificates curl software-properties-common
-curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo apt-key add -
-sudo add-apt-repository "deb [arch=amd64] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable"
-sudo apt-get update
-sudo apt-get install -y docker-ce docker-compose
-
-# 2. Setup directory
-echo "📁 Creating application directory..."
-mkdir -p ~/nodues-backend
-cd ~/nodues-backend
-
-# 3. Create .env file if it doesn't exist
-if [ ! -f .env ]; then
-    echo "🔑 Configuring Environment Variables..."
-    read -p "Enter MongoDB URI: " mongo_uri
-    read -p "Enter JWT Secret: " jwt_secret
-    read -p "Enter Client URL (Vercel): " client_url
-    
-    cat <<EOF > .env
-NODE_ENV=production
-PORT=5000
-MONGODB_URI=$mongo_uri
-JWT_SECRET=$jwt_secret
-CLIENT_URL=$client_url
-EOF
-    echo "✅ .env created."
+# 1. Configure 4GB swap safety net (if not already present)
+if ! swapon --show | grep -q '/swapfile'; then
+  echo "Configuring 4GB swapfile..."
+  sudo fallocate -l 4G /swapfile
+  sudo chmod 600 /swapfile
+  sudo mkswap /swapfile
+  sudo swapon /swapfile
+  echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
+  sudo sysctl -w vm.swappiness=10
+  echo 'vm.swappiness=10' | sudo tee -a /etc/sysctl.conf >/dev/null
 fi
 
-# 4. Final instructions
-echo ""
-echo "📍 NEXT STEPS:"
-echo "1. Upload your server code to ~/nodues-backend (excluding node_modules)."
-echo "2. Run: sudo docker-compose up -d --build"
-echo "3. Visit your Cloudflare dashboard to verify the tunnel status."
-echo ""
-echo "✅ Setup Complete!"
+# 2. Install Docker Engine + Compose v2 plugin (official Ubuntu 24.04 keyring method)
+if ! command -v docker >/dev/null 2>&1; then
+  echo "Installing Docker Engine and Compose v2..."
+  sudo apt-get update
+  sudo apt-get install -y ca-certificates curl
+  sudo install -m 0755 -d /etc/apt/keyrings
+  sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  sudo chmod a+r /etc/apt/keyrings/docker.asc
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+  sudo apt-get update
+  sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  sudo usermod -aG docker "$USER"
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
+mkdir -p logs
+
+if [ ! -f .env ]; then
+  echo "ERROR: $SCRIPT_DIR/.env not found. Copy azure.env.example to .env and fill in production secrets first."
+  exit 1
+fi
+
+echo "Setup complete. Next:"
+echo "  1) Run: newgrp docker  (or log out and back in)"
+echo "  2) Ensure TCP port 5000 is allowed in Azure VM Networking (NSG)"
+echo "  3) Start stack: docker compose up -d --build"
+echo "  4) Verify health: curl -i http://127.0.0.1:5000/api/health"

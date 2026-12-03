@@ -1,33 +1,98 @@
-# name: Switch to Render
+name: Switch to Render (Night Mode)
 
-# on:
-#   schedule:
-#     - cron: '30 12 * * *' # 6:00 PM IST
-#   workflow_dispatch:
+on:
+  schedule:
+    - cron: '30 12 * * *' # 6:00 PM IST daily
+  workflow_dispatch:
 
-# permissions:
-#   contents: write
+concurrency:
+  group: server-mode-switch
+  cancel-in-progress: false
 
-# jobs:
-#   switch-to-render:
-#     runs-on: ubuntu-latest
-#     steps:
-#       - uses: actions/checkout@v4
+permissions:
+  contents: write
 
-#       - name: Update vercel.json to Render
-#         run: |
-#           date
-#           sed -i 's|.*destination.*api/:path.*|      "destination": "https://nodues-jbzp.onrender.com/api/:path*"|' client/vercel.json
-#           cat client/vercel.json
+jobs:
+  switch-to-render:
+    runs-on: ubuntu-latest
+    env:
+      AZURE_RG: ${{ vars.AZURE_RESOURCE_GROUP || 'NoDues_group' }}
+      AZURE_VM: ${{ vars.AZURE_VM_NAME || 'NoDues-VM' }}
+      FRONTEND_DOMAIN: ${{ vars.FRONTEND_DOMAIN || 'nodues-arcclub.tech' }}
+      RENDER_HOST: ${{ vars.RENDER_ORIGIN_HOST || 'nodues-jbzp.onrender.com' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-#       - name: Commit and Push
-#         run: |
-#           git config --global user.name "Deployment automation"
-#           git config --global user.email "bot@nodues.com"
-#           git add client/vercel.json
-#           if git diff --staged --quiet; then
-#             echo "No changes to commit"
-#           else
-#             git commit -m "Night Mode: Switched server to Render"
-#             git push origin main || (git pull --rebase origin main && git push origin main)
-#           fi
+      - name: Wake Render & verify DB health before cutover
+        run: |
+          TARGET="https://${RENDER_HOST}/api/health"
+          echo "Waking Render origin $TARGET..."
+          for i in $(seq 1 24); do
+            BODY=$(curl -fsS --max-time 10 "$TARGET" || true)
+            if [ -n "$BODY" ]; then
+              OK=$(echo "$BODY" | jq -r '(.success == true and .checks.db == "ok") // false')
+              if [ "$OK" = "true" ]; then
+                echo "Render is awake and healthy: $BODY"
+                exit 0
+              fi
+            fi
+            echo "Attempt $i/24: waiting 5s for Render cold start..."
+            sleep 5
+          done
+          echo "ERROR: Render failed health check after 120s. Aborting cutover and keeping Azure online to prevent outage."
+          exit 1
+
+      - name: Update client/vercel.json to Render and push to main
+        id: push_cutover
+        run: |
+          node scripts/update-vercel-destination.mjs "https://${RENDER_HOST}/api/:path*"
+          git config --global user.name "Deployment automation"
+          git config --global user.email "bot@nodues.com"
+          git add client/vercel.json
+          if git diff --staged --quiet; then
+            echo "No changes to client/vercel.json"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git commit -m "chore(deploy): switch API rewrite to Render (Night Mode)"
+          for attempt in 1 2 3; do
+            if git push origin main; then
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Push attempt $attempt failed; rebasing on origin/main..."
+            git pull --rebase origin main
+          done
+          exit 1
+
+      - name: Wait until live Vercel frontend serves from Render (zero-downtime gate)
+        if: steps.push_cutover.outputs.changed == 'true'
+        run: |
+          echo "Waiting for Vercel to finish deploying Render rewrite on https://${FRONTEND_DOMAIN}/api/health..."
+          for i in $(seq 1 24); do
+            BODY=$(curl -fsS --max-time 10 "https://${FRONTEND_DOMAIN}/api/health" || true)
+            PROVIDER=$(echo "$BODY" | jq -r '.data.provider // empty' 2>/dev/null || true)
+            echo "Attempt $i/24: live provider=${PROVIDER:-unknown}"
+            if [ "$PROVIDER" = "render" ]; then
+              echo "Vercel cutover to Render confirmed live!"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "ERROR: Vercel did not confirm Render cutover within 240s; skipping Azure deallocate to avoid downtime."
+          exit 1
+
+      - name: Drain in-flight Azure requests
+        run: sleep 15
+
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Deallocate Azure VM (stop compute billing)
+        run: |
+          echo "Deallocating Azure VM ${AZURE_VM} in ${AZURE_RG}..."
+          az vm deallocate -g "$AZURE_RG" -n "$AZURE_VM"
+          echo "Night Mode active on Render; Azure VM deallocated."

@@ -5,6 +5,7 @@ npm-debug.log
 .ai-session
 logs/*.log
 scratch
+test
 *.md
 Dockerfile
 docker-compose.yml

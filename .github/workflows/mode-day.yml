@@ -1,33 +1,156 @@
-# name: Switch to Azure
+name: Switch to Azure (Day Mode)
 
-# on:
-#   schedule:
-#     - cron: '45 3 * * *' # 9:15 AM IST
-#   workflow_dispatch:
+on:
+  schedule:
+    - cron: '45 3 * * *' # 9:15 AM IST daily (live before 9:30 AM IST)
+  workflow_dispatch:
 
-# permissions:
-#   contents: write
+concurrency:
+  group: server-mode-switch
+  cancel-in-progress: false
 
-# jobs:
-#   switch-to-azure:
-#     runs-on: ubuntu-latest
-#     steps:
-#       - uses: actions/checkout@v4
+permissions:
+  contents: write
 
-#       - name: Update vercel.json to Azure
-#         run: |
-#           date
-#           sed -i 's|.*destination.*api/:path.*|      "destination": "http://40.81.243.62:5000/api/:path*"|' client/vercel.json
-#           cat client/vercel.json
+jobs:
+  switch-to-azure:
+    runs-on: ubuntu-latest
+    env:
+      AZURE_RG: ${{ vars.AZURE_RESOURCE_GROUP || 'NoDues_group' }}
+      AZURE_VM: ${{ vars.AZURE_VM_NAME || 'NoDues-VM' }}
+      FRONTEND_DOMAIN: ${{ vars.FRONTEND_DOMAIN || 'nodues-arcclub.tech' }}
+      AZURE_API_ORIGIN: ${{ vars.AZURE_API_ORIGIN || '' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-#       - name: Commit and Push
-#         run: |
-#           git config --global user.name "Deployment automation"
-#           git config --global user.email "bot@nodues.com"
-#           git add client/vercel.json
-#           if git diff --staged --quiet; then
-#             echo "No changes to commit"
-#           else
-#             git commit -m "Day Mode: Switched server to Azure VM"
-#             git push origin main || (git pull --rebase origin main && git push origin main)
-#           fi
+      - name: Set lowercase image owner
+        id: meta
+        run: echo "owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Start Azure VM and resolve target origin
+        id: vm
+        run: |
+          echo "Starting Azure VM ${AZURE_VM} in ${AZURE_RG}..."
+          az vm start -g "$AZURE_RG" -n "$AZURE_VM"
+          VM_IP=$(az vm show -d -g "$AZURE_RG" -n "$AZURE_VM" --query publicIps -o tsv)
+          if [ -z "$VM_IP" ]; then
+            echo "ERROR: Could not resolve Azure VM public IP."
+            exit 1
+          fi
+          if [ -n "$AZURE_API_ORIGIN" ]; then
+            ORIGIN="${AZURE_API_ORIGIN%/}"
+          else
+            ORIGIN="http://${VM_IP}:5000"
+          fi
+          echo "Resolved Azure API origin: $ORIGIN"
+          echo "origin=$ORIGIN" >> "$GITHUB_OUTPUT"
+
+      - name: Pull latest API image, start stack, and verify local VM health
+        run: |
+          IMAGE="ghcr.io/${{ steps.meta.outputs.owner }}/nodues-api:latest"
+          az vm run-command invoke \
+            -g "$AZURE_RG" \
+            -n "$AZURE_VM" \
+            --command-id RunShellScript \
+            --scripts "
+              set -euo pipefail
+              if [ -d /home/azureuser/NoDues/server ]; then
+                ROOT_DIR=/home/azureuser/NoDues
+                SERVER_DIR=/home/azureuser/NoDues/server
+              elif [ -d /home/azureuser/nodues-backend ]; then
+                ROOT_DIR=/home/azureuser/nodues-backend
+                SERVER_DIR=/home/azureuser/nodues-backend
+              else
+                echo 'No server directory found on VM!'
+                exit 1
+              fi
+
+              if [ -d \"\$ROOT_DIR/.git\" ]; then
+                git -C \"\$ROOT_DIR\" pull --ff-only origin main || true
+              fi
+
+              cd \"\$SERVER_DIR\"
+              mkdir -p logs
+              export API_IMAGE=\"$IMAGE\"
+              if docker compose pull api; then
+                docker compose up -d --remove-orphans
+              else
+                docker compose up -d --build --remove-orphans
+              fi
+
+              for i in \$(seq 1 24); do
+                if curl -fsS http://127.0.0.1:5000/api/health; then
+                  echo ''
+                  echo 'Local Azure API + DB health verified.'
+                  exit 0
+                fi
+                sleep 5
+              done
+              echo 'Local VM health check timed out!'
+              docker compose logs --tail=60 api
+              exit 1
+            "
+
+      - name: External health gate (verify public reachability before switching Vercel)
+        run: |
+          TARGET="${{ steps.vm.outputs.origin }}/api/health"
+          echo "Polling external Azure health endpoint: $TARGET"
+          for i in $(seq 1 18); do
+            BODY=$(curl -fsS --max-time 8 "$TARGET" || true)
+            if [ -n "$BODY" ]; then
+              OK=$(echo "$BODY" | jq -r '(.success == true and .checks.db == "ok" and .data.provider == "azure") // false')
+              if [ "$OK" = "true" ]; then
+                echo "Azure external health verified: $BODY"
+                exit 0
+              fi
+            fi
+            sleep 5
+          done
+          echo "ERROR: Azure endpoint $TARGET is not externally reachable/healthy (check NSG port 5000 & Atlas IP whitelist). Aborting switch so production stays safely on Render."
+          exit 1
+
+      - name: Update client/vercel.json and push to main
+        id: push_cutover
+        run: |
+          node scripts/update-vercel-destination.mjs "${{ steps.vm.outputs.origin }}/api/:path*"
+          git config --global user.name "Deployment automation"
+          git config --global user.email "bot@nodues.com"
+          git add client/vercel.json
+          if git diff --staged --quiet; then
+            echo "No changes to client/vercel.json"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git commit -m "chore(deploy): switch API rewrite to Azure (Day Mode)"
+          for attempt in 1 2 3; do
+            if git push origin main; then
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Push attempt $attempt failed; rebasing on origin/main..."
+            git pull --rebase origin main
+          done
+          exit 1
+
+      - name: Verify live Vercel frontend routes to Azure
+        if: steps.push_cutover.outputs.changed == 'true'
+        run: |
+          echo "Waiting for Vercel deployment on https://${FRONTEND_DOMAIN}/api/health to serve from Azure..."
+          for i in $(seq 1 24); do
+            BODY=$(curl -fsS --max-time 8 "https://${FRONTEND_DOMAIN}/api/health" || true)
+            PROVIDER=$(echo "$BODY" | jq -r '.data.provider // empty' 2>/dev/null || true)
+            echo "Attempt $i/24: live provider=${PROVIDER:-unknown}"
+            if [ "$PROVIDER" = "azure" ]; then
+              echo "Day Mode live on Azure!"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Vercel build is still rolling out or check Vercel dashboard; Azure VM is healthy and ready."
+          exit 0
