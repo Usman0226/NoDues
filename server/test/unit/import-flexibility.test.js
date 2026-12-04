@@ -673,5 +673,68 @@ describe('Flexible Spreadsheet Import Preview & Validation', () => {
     assert.equal(sheetA.targetClass.name, 'CSD-A');
     assert.equal(sheetB.targetClass.name, 'CSD-B');
   });
+
+  it('commits single-class student import without ReferenceError and reconciles transfers cleanly', async () => {
+    const oldClass = await Class.create({
+      name: 'CSE-OLD',
+      departmentId: testDept._id,
+      semester: 1,
+      academicYear: '2026-27',
+    });
+
+    const existingStudent = await Student.create({
+      rollNo: '25MRA07901',
+      name: 'Old Name',
+      email: 'old@mits.ac.in',
+      classId: oldClass._id,
+      departmentId: testDept._id,
+      semester: 1,
+      currentSemester: 1,
+      yearOfStudy: 1,
+      academicYear: '2026-27',
+    });
+    await Class.findByIdAndUpdate(oldClass._id, { $addToSet: { studentIds: existingStudent._id } });
+
+    const targetClass = await Class.create({
+      name: 'CSE-Y2',
+      departmentId: testDept._id,
+      semester: 3,
+      academicYear: '2026-27',
+    });
+
+    const res = await request(app)
+      .post('/api/import/students/commit')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        classId: targetClass._id.toString(),
+        students: [
+          { rollNo: '25MRA07901', name: 'Updated Transfer', email: 'updated@mits.ac.in' },
+          { rollNo: '25MRA07902', name: 'Brand New Student' },
+        ],
+      });
+
+    assert.equal(res.status, 201);
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.data.count, 2);
+    assert.match(res.body.data.message, /Successfully imported 2 students/);
+    assert.ok(res.body.data.taskId);
+
+    const refreshedTransferred = await Student.findOne({ rollNo: '25MRA07901' }).lean();
+    assert.equal(refreshedTransferred.name, 'Updated Transfer');
+    assert.equal(refreshedTransferred.classId.toString(), targetClass._id.toString());
+    assert.equal(refreshedTransferred.yearOfStudy, 2);
+    assert.equal(refreshedTransferred.currentSemester, 3);
+
+    const refreshedNew = await Student.findOne({ rollNo: '25MRA07902' }).lean();
+    assert.ok(refreshedNew);
+    assert.equal(refreshedNew.yearOfStudy, 2);
+    assert.equal(refreshedNew.currentSemester, 3);
+
+    const refreshedOldClass = await Class.findById(oldClass._id).lean();
+    assert.equal(refreshedOldClass.studentIds.length, 0);
+
+    const refreshedTargetClass = await Class.findById(targetClass._id).lean();
+    assert.equal(refreshedTargetClass.studentIds.length, 2);
+  });
 });
 

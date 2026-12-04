@@ -563,7 +563,6 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
           { $pull: { studentIds: { $in: studentIds } } },
           { session }
         );
-        invalidateEntityCache('class', oldCid);
       }
 
       await Task.findByIdAndUpdate(
@@ -585,6 +584,9 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
       invalidateEntityCache('student', 'all');
       for (const { cls } of targetClasses) {
         invalidateEntityCache('class', cls._id.toString());
+      }
+      for (const oldCid of oldClassesToPrune.keys()) {
+        invalidateEntityCache('class', oldCid);
       }
 
       logger.audit('STUDENT_IMPORT_BATCH_COMMIT', {
@@ -756,11 +758,7 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
         { $pull: { studentIds: { $in: studentIds } } },
         { session }
       );
-      invalidateEntityCache('class', oldCid);
     }
-
-    invalidateEntityCache('student', 'all');
-    invalidateEntityCache('class', singleClassId.toString());
 
     const finalStatus = 'success';
     await Task.findByIdAndUpdate(taskId, {
@@ -775,13 +773,19 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
 
     await commitSafeTransaction(session);
 
+    invalidateEntityCache('student', 'all');
+    invalidateEntityCache('class', singleClassId.toString());
+    for (const oldCid of oldClassesToPrune.keys()) {
+      invalidateEntityCache('class', oldCid);
+    }
+
     logger.audit('STUDENT_IMPORT_COMMIT', {
       actor: req.user.userId,
       resource_id: singleClassId,
       meta: { 
         taskId,
         requested: singleStudents.length, 
-        success: createdIds.length,
+        success: allProcessedIds.length,
         failed: 0
       }
     });
@@ -789,8 +793,9 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
     res.status(201).json({
       success: true,
       data: { 
-        message: `Successfully imported ${createdIds.length} students`,
-        taskId
+        message: `Successfully imported ${allProcessedIds.length} students`,
+        taskId,
+        count: allProcessedIds.length
       }
     });
 
