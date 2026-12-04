@@ -29,6 +29,7 @@ import SearchableSelect from '../../components/ui/SearchableSelect';
 import { getMyMentees, getMenteeClearance } from '../../api/faculty';
 import { approveRecord, markDueRecord, updateApproval, bulkApproveRecords } from '../../api/approvals';
 import useSSE from '../../hooks/useSSE';
+import { useFocusMode } from '../../hooks/useFocusMode';
 import { getSSEConnectUrl } from '../../api/sse';
 
 const DUE_TYPES = [
@@ -87,6 +88,7 @@ const Mentoring = () => {
   // Selection for bulk actions
   const [selection, setSelection] = useState([]);
   const [actionLoading, setActionLoading] = useState(null);
+  const focusHandlers = useFocusMode();
 
   // Detail / Clearance Inspection Modal
   const [inspectModalOpen, setInspectModalOpen] = useState(false);
@@ -817,7 +819,7 @@ const Mentoring = () => {
       title="Mentoring" 
       subtitle={subtitleText}
     >
-      <div className="space-y-6">
+      <div className="space-y-6" {...focusHandlers}>
         {/* Header Filters & Controls Bar — 100% Consistent with Pending.jsx */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-6">
           {/* Status Filters Capsule */}

@@ -56,8 +56,8 @@ const NAV_CONFIG = {
     ]},
   ],
   [ROLES.FACULTY]: [
-    { label: 'Dashboard', path: '/faculty', icon: LayoutDashboard },
     { label: 'Pending', path: '/faculty/pending', icon: ClipboardCheck },
+    { label: 'Dashboard', path: '/faculty', icon: LayoutDashboard },
     { label: 'Mentoring', path: '/faculty/mentoring', icon: UserCheck },
     { label: 'My Classes', path: '/faculty/classes', icon: GraduationCap },
     { label: 'History', path: '/faculty/history', icon: History },

@@ -101,6 +101,9 @@ const ROUTE_DEFINITIONS = [
   { pattern: '/faculty/pending', end: true, getCrumbs: () => [
       { label: 'Clearance Approvals', path: '/faculty/pending', isCurrent: true }
   ]},
+  { pattern: '/faculty/mentoring', end: true, getCrumbs: () => [
+      { label: 'Mentoring', path: '/faculty/mentoring', isCurrent: true }
+  ]},
   { pattern: '/faculty/classes', end: true, getCrumbs: () => [
       { label: 'My Classes', path: '/faculty/classes', isCurrent: true }
   ]},

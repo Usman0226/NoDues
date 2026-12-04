@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { useUI } from '../../hooks/useUI';
+import { useFocusMode } from '../../hooks/useFocusMode';
 import { motion, AnimatePresence } from 'framer-motion';
 import GuidedTour from '../../components/ui/GuidedTour';
 import { Sparkles, Layers, CheckCircle2 } from 'lucide-react';
@@ -182,7 +183,8 @@ const Pending = () => {
   const [searchValue, setSearchValue] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
-  const { showGlobalLoader, setIsFocusMode, setSidebarCollapsed } = useUI();
+  const { showGlobalLoader } = useUI();
+  const focusHandlers = useFocusMode();
   const { user } = useAuth();
 
   const requestTypeOptions = useMemo(() => {
@@ -209,37 +211,6 @@ const Pending = () => {
       return () => clearTimeout(timer);
     }
   }, [loading, response]);
-
-  // Focus Mode Logic: Collapse sidebar and shrink header on scroll
-  useEffect(() => {
-    const handleScroll = (e) => {
-      const scrollY = e.target.scrollTop;
-      if (scrollY > 60) {
-        setIsFocusMode(true);
-        setSidebarCollapsed(true);
-      } else {
-        setIsFocusMode(false);
-      }
-    };
-
-    const mainContent = document.getElementById('main-content-viewport');
-    if (mainContent) {
-      mainContent.addEventListener('scroll', handleScroll);
-      // Immediate check in case of preserved scroll or fast navigation
-      if (mainContent.scrollTop > 60) {
-        setIsFocusMode(true);
-        setSidebarCollapsed(true);
-      }
-    }
-
-    return () => {
-      if (mainContent) {
-        mainContent.removeEventListener('scroll', handleScroll);
-      }
-      setIsFocusMode(false);
-      setSidebarCollapsed(false);
-    };
-  }, [setIsFocusMode, setSidebarCollapsed]);
 
   const tourSteps = [
     {
@@ -713,16 +684,7 @@ const Pending = () => {
         initial="hidden" 
         animate="show" 
         className="space-y-6"
-        onMouseEnter={() => { 
-          setIsFocusMode(true); 
-          setSidebarCollapsed(true); 
-        }}
-        onMouseLeave={() => {
-          const mainContent = document.getElementById('main-content-viewport');
-          if (mainContent && mainContent.scrollTop <= 60) {
-            setIsFocusMode(false);
-          }
-        }}
+        {...focusHandlers}
       >
         
 
