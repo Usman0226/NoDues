@@ -1,0 +1,5 @@
+{$API_DOMAIN:api.nodues-arcclub.tech} {
+	reverse_proxy nginx:80 {
+		flush_interval -1
+	}
+}

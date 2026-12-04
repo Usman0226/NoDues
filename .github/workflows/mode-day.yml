@@ -19,7 +19,7 @@ jobs:
       AZURE_RG: ${{ vars.AZURE_RESOURCE_GROUP || 'NoDues_group' }}
       AZURE_VM: ${{ vars.AZURE_VM_NAME || 'NoDues-VM' }}
       FRONTEND_DOMAIN: ${{ vars.FRONTEND_DOMAIN || 'nodues-arcclub.tech' }}
-      AZURE_API_ORIGIN: ${{ vars.AZURE_API_ORIGIN || '' }}
+      AZURE_API_ORIGIN: ${{ vars.AZURE_API_ORIGIN || 'https://api.nodues-arcclub.tech' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

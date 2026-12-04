@@ -9,6 +9,7 @@ test
 *.md
 Dockerfile
 docker-compose.yml
+Caddyfile
 setup.sh
 .gitignore
 .dockerignore

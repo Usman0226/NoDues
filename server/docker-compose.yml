@@ -38,7 +38,7 @@ services:
         soft: 65536
         hard: 65536
     ports:
-      - "5000:80"
+      - "127.0.0.1:5000:80"
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
     depends_on:
@@ -51,6 +51,38 @@ services:
         max-file: "3"
     networks:
       - app_network
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:-api.nodues-arcclub.tech}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - nginx
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - app_network
+
+volumes:
+  caddy_data:
+  caddy_config:
 
 networks:
   app_network:
