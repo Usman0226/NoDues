@@ -56,7 +56,6 @@ fi
 
 echo "Setup complete. Next:"
 echo "  1) Run: newgrp docker  (or log out and back in)"
-echo "  2) Ensure TCP ports 80 and 443 are allowed in Azure VM Networking (NSG)"
-echo "  3) Ensure Namify A record api.nodues-arcclub.tech points to this VM's static Public IP"
-echo "  4) Start stack: docker compose up -d --build"
-echo "  5) Verify health: curl -i http://127.0.0.1:5000/api/health && curl -i https://api.nodues-arcclub.tech/api/health"
+echo "  2) Ensure TCP port 5000 is allowed in Azure VM Networking (NSG)"
+echo "  3) Start stack: docker compose up -d --build"
+echo "  4) Verify health: curl -i http://127.0.0.1:5000/api/health"
