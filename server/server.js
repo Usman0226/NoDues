@@ -34,6 +34,10 @@ const start = async () => {
     );
   });
 
+  // Match/exceed Nginx upstream keepalive (60s) to prevent 502 race conditions under spike load
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
+
   process.on('unhandledRejection', (err) => {
     logger.error('UNHANDLED REJECTION! Shutting down...', {
       name: err.name,

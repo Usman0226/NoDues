@@ -5,6 +5,10 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     mem_limit: 2200m
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     environment:
       SERVER_PROVIDER: azure
     env_file:
@@ -29,6 +33,10 @@ services:
     image: nginx:alpine
     restart: unless-stopped
     mem_limit: 256m
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
     ports:
       - "5000:80"
     volumes:

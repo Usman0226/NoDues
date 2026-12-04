@@ -1,10 +1,8 @@
 FROM node:20-bookworm-slim
 
-RUN groupadd -r nodues && useradd -r -g nodues -s /sbin/nologin nodues
-
 WORKDIR /app
 
-RUN mkdir -p logs && chown -R nodues:nodues /app
+RUN mkdir -p logs && chown -R node:node /app
 
 COPY package*.json ./
 
@@ -12,9 +10,9 @@ RUN npm ci --omit=dev && npm cache clean --force
 
 COPY . .
 
-RUN chown -R nodues:nodues /app
+RUN chown -R node:node /app
 
-USER nodues
+USER node
 
 ENV NODE_ENV=production
 ENV PORT=5000

@@ -3,9 +3,10 @@ import logger from '../utils/logger.js';
 
 const connectDB = async (retryCount = 5) => {
   try {
+    const maxPoolSize = Number(process.env.DB_MAX_POOL_SIZE) || 10;
     const conn = await mongoose.connect(process.env.MONGODB_URI, {
-      maxPoolSize: 10,        
-      minPoolSize: 2,         
+      maxPoolSize,
+      minPoolSize: 2,
       serverSelectionTimeoutMS: 10000, // Increased to handle flaky DNS on shared tiers
       socketTimeoutMS: 45000,
       family: 4, 

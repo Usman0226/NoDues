@@ -127,6 +127,7 @@ jobs:
 
               cd \"\$SERVER_DIR\"
               mkdir -p logs
+              chown -R 1000:1000 logs
               export API_IMAGE=\"$IMAGE\"
               if docker compose pull api; then
                 docker compose up -d --remove-orphans
@@ -134,6 +135,7 @@ jobs:
                 echo 'GHCR pull failed; falling back to local docker compose build...'
                 docker compose up -d --build --remove-orphans
               fi
+              docker image prune -f >/dev/null 2>&1 || true
 
               for i in \$(seq 1 18); do
                 if curl -fsS http://127.0.0.1:5000/api/health; then
