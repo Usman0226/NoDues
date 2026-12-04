@@ -126,6 +126,10 @@ const CoCurricular = () => {
       toast.error('Please select a Designated Coordinator');
       return false;
     }
+    if (!formData.applicableYears || formData.applicableYears.length === 0) {
+      toast.error('Please select at least one applicable year');
+      return false;
+    }
     if (formData.fields.length > 0 && formData.fields.some(f => !f.label)) {
       toast.error('All form fields must have a label');
       return false;
@@ -149,7 +153,7 @@ const CoCurricular = () => {
       await createCoCurricularType(payload);
       toast.success('Co-Curricular item created');
       setShowCreate(false);
-      fetchItems({ includeInactive });
+      fetchItems({ page, limit, search: debouncedSearch, includeInactive: includeInactive || undefined });
       resetForm();
     } catch (err) {
       toast.error(err?.message || 'Failed to create item');
@@ -164,7 +168,7 @@ const CoCurricular = () => {
       name: item.name,
       code: item.code,
       departmentId: item.departmentId?._id || item.departmentId,
-      applicableYears: item.applicableYears,
+      applicableYears: (item.applicableYears || []).map(Number).filter(Boolean),
       isOptional: item.isOptional,
       requiresMentorApproval: item.requiresMentorApproval || false,
       requiresClassTeacherApproval: item.requiresClassTeacherApproval || false,
@@ -232,7 +236,7 @@ const CoCurricular = () => {
       await updateCoCurricularType(selectedItem._id, payload);
       toast.success('Co-Curricular item updated');
       setShowEdit(false);
-      fetchItems({ includeInactive });
+      fetchItems({ page, limit, search: debouncedSearch, includeInactive: includeInactive || undefined });
     } catch (err) {
       toast.error(err?.message || 'Failed to update item');
     } finally {
@@ -251,7 +255,7 @@ const CoCurricular = () => {
       await activateCoCurricularType(selectedItem._id);
       toast.success('Item reactivated successfully');
       setShowActivate(false);
-      fetchItems({ includeInactive });
+      fetchItems({ page, limit, search: debouncedSearch, includeInactive: includeInactive || undefined });
     } catch (err) {
       toast.error(err?.message || 'Failed to reactivate item');
     } finally {
@@ -265,7 +269,7 @@ const CoCurricular = () => {
       await deleteCoCurricularType(selectedItem._id);
       toast.success('Item removed successfully');
       setShowDelete(false);
-      fetchItems({ includeInactive });
+      fetchItems({ page, limit, search: debouncedSearch, includeInactive: includeInactive || undefined });
     } catch (err) {
       toast.error(err?.message || 'Failed to remove item');
     } finally {
@@ -405,9 +409,9 @@ const CoCurricular = () => {
           pagination={{
             total,
             page,
-            pageChange: setPage,
+            onPageChange: setPage,
             limit,
-            limitChange: setLimit
+            onLimitChange: (l) => { setLimit(l); setPage(1); }
           }}
           searchable
           searchValue={searchValue}

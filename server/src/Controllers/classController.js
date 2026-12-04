@@ -192,6 +192,9 @@ export const createClass = async (req, res, next) => {
 export const getClassById = async (req, res, next) => {
   try {
     const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return next(new ErrorResponse('Invalid class identifier', 400, 'VAL_001'));
+    }
     
     // 1. Context-aware cache key to prevent scope leakage between Admin/HoD
     const cacheKey = `class:${id}:role_${req.user.role}:dept_${req.user.departmentId || 'all'}`;
@@ -229,31 +232,6 @@ export const getClassById = async (req, res, next) => {
       .sort({ rollNo: 1 })
       .lean();
 
-    // 2.7 Auto-inherit cohort curriculum if this class has no subjects assigned yet
-    if (!cls.subjectAssignments || cls.subjectAssignments.length === 0) {
-      const peerWithSubjects = await Class.findOne({
-        departmentId: cls.departmentId?._id || cls.departmentId,
-        semester: cls.semester,
-        _id: { $ne: cls._id },
-        isActive: true,
-        'subjectAssignments.0': { $exists: true },
-      }).lean();
-
-      if (peerWithSubjects && peerWithSubjects.subjectAssignments?.length > 0) {
-        const inherited = peerWithSubjects.subjectAssignments.map(sa => ({
-          subjectId: sa.subjectId,
-          subjectName: sa.subjectName,
-          subjectCode: sa.subjectCode,
-          isElective: sa.isElective || false,
-          facultyId: null,
-          facultyName: null,
-        }));
-        await Class.findByIdAndUpdate(cls._id, { $set: { subjectAssignments: inherited } });
-        cls.subjectAssignments = inherited;
-        invalidateEntityCache('class', cls._id);
-      }
-    }
-
     // 3. Robust Data Mapping with boundary checks
     const data = {
       _id:            cls._id,
@@ -277,7 +255,7 @@ export const getClassById = async (req, res, next) => {
         const facEmpId = facObj?.employeeId || null;
 
         return {
-          _id:         a?._id,
+          _id:         a?._id || a?.subjectId,
           subjectId:   a?.subjectId,
           subjectName: a?.subjectName,
           subjectCode: a?.subjectCode,
@@ -618,8 +596,12 @@ export const addSubjectAssignment = async (req, res, next) => {
 export const updateSubjectAssignment = async (req, res, next) => {
   const session = await mongoose.startSession();
   try {
-    await startSafeTransaction(session);
     const { id, assignmentId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id) || !mongoose.Types.ObjectId.isValid(assignmentId)) {
+      return next(new ErrorResponse('Invalid class or assignment identifier', 400, 'VAL_001'));
+    }
+
+    await startSafeTransaction(session);
     const { facultyId, subjectCode } = req.body;
 
     const cls = await Class.findOne({ _id: id, isActive: true }).session(session);
@@ -633,7 +615,10 @@ export const updateSubjectAssignment = async (req, res, next) => {
       return next(new ErrorResponse('Access denied', 403, 'AUTH_DEPARTMENT_SCOPE'));
     }
 
-    const assignment = cls.subjectAssignments.id(assignmentId);
+    let assignment = cls.subjectAssignments.id(assignmentId);
+    if (!assignment) {
+      assignment = cls.subjectAssignments.find((a) => a.subjectId?.toString() === assignmentId);
+    }
     if (!assignment) {
       await abortSafeTransaction(session);
       return next(new ErrorResponse('Assignment not found', 404, 'NOT_FOUND'));
@@ -675,7 +660,7 @@ export const updateSubjectAssignment = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       data: {
-        assignmentId:  assignment._id,
+        assignmentId:  assignment._id || assignment.subjectId,
         subjectId:     assignment.subjectId,
         subjectName:   assignment.subjectName,
         subjectCode:   assignment.subjectCode,
@@ -694,154 +679,197 @@ export const updateSubjectAssignment = async (req, res, next) => {
 
 // ── DELETE /api/classes/:id/subjects/:assignmentId ────────────────────────────
 export const removeSubjectAssignment = async (req, res, next) => {
-  const maxRetries = 3;
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    const session = await mongoose.startSession();
-    try {
-      await startSafeTransaction(session);
-      const { id, assignmentId } = req.params;
+  try {
+    const { id, assignmentId } = req.params;
 
-      const cls = await Class.findOne({ _id: id, isActive: true }).session(session);
-      if (!cls) {
-        await abortSafeTransaction(session);
-        return next(new ErrorResponse('Class not found', 404, 'NOT_FOUND'));
-      }
-
-      if ((req.user.role === 'hod' || req.user.role === 'ao') && cls.departmentId?.toString() !== req.user.departmentId) {
-        await abortSafeTransaction(session);
-        return next(new ErrorResponse('Access denied', 403, 'AUTH_DEPARTMENT_SCOPE'));
-      }
-
-      const assignment = cls.subjectAssignments.id(assignmentId);
-      if (!assignment) {
-        await abortSafeTransaction(session);
-        return next(new ErrorResponse('Assignment not found', 404, 'NOT_FOUND'));
-      }
-
-      const subjectIdToSync = assignment.subjectId;
-      const facultyIdToInvalidate = assignment.facultyId;
-      assignment.deleteOne();
-      await cls.save({ session });
-
-      await commitSafeTransaction(session);
-
-      // ✅ Sync AFTER commit
-      await syncSubjectRemoval(id, subjectIdToSync);
-
-      // Invalidate faculty cache if a faculty was assigned to this removed subject
-      if (facultyIdToInvalidate) {
-        invalidateEntityCache('faculty', facultyIdToInvalidate);
-      }
-      invalidateEntityCache('class', id);
-
-      return res.status(200).json({ success: true, data: { message: 'Subject assignment removed' } });
-    } catch (err) {
-      await abortSafeTransaction(session);
-      const isWriteConflict =
-        err.code === 112 ||
-        err.codeName === 'WriteConflict' ||
-        err.message?.includes('Write conflict');
-
-      if (isWriteConflict && attempt < maxRetries) {
-        logger.warn('removeSubjectAssignment: Write conflict encountered, retrying attempt', {
-          attempt,
-          classId: req.params.id,
-          assignmentId: req.params.assignmentId,
-        });
-        const delay = Math.random() * 50 * Math.pow(2, attempt);
-        await new Promise((r) => setTimeout(r, delay));
-        continue;
-      }
-      return next(err);
-    } finally {
-      session.endSession();
+    if (!mongoose.Types.ObjectId.isValid(id) || !mongoose.Types.ObjectId.isValid(assignmentId)) {
+      return next(new ErrorResponse('Invalid class or assignment identifier', 400, 'VAL_001'));
     }
+
+    const cls = await Class.findOne({ _id: id, isActive: true })
+      .select('departmentId semester subjectAssignments semesterSubjects')
+      .lean();
+
+    if (!cls) {
+      return next(new ErrorResponse('Class not found', 404, 'NOT_FOUND'));
+    }
+
+    if ((req.user.role === 'hod' || req.user.role === 'ao') && cls.departmentId?.toString() !== req.user.departmentId?.toString()) {
+      return next(new ErrorResponse('Access denied', 403, 'AUTH_DEPARTMENT_SCOPE'));
+    }
+
+    const assignments = cls.subjectAssignments || [];
+    const assignment =
+      assignments.find((a) => a?._id && String(a._id) === String(assignmentId)) ||
+      assignments.find((a) => a?.subjectId && String(a.subjectId) === String(assignmentId));
+
+    if (!assignment) {
+      return next(new ErrorResponse('Assignment not found', 404, 'NOT_FOUND'));
+    }
+
+    const pullQuery = {
+      subjectAssignments: assignment._id
+        ? { _id: assignment._id }
+        : { subjectId: assignment.subjectId },
+    };
+
+    const semKey = String(cls.semester || 1);
+    const semEntry = cls.semesterSubjects instanceof Map
+      ? cls.semesterSubjects.get(semKey)
+      : cls.semesterSubjects?.[semKey];
+    if (semEntry && Array.isArray(semEntry.subjects) && assignment.subjectId) {
+      pullQuery[`semesterSubjects.${semKey}.subjects`] = { subjectId: assignment.subjectId };
+    }
+
+    const updated = await Class.findOneAndUpdate(
+      { _id: id, isActive: true },
+      { $pull: pullQuery },
+      { returnDocument: 'after' }
+    ).lean();
+
+    if (!updated) {
+      return next(new ErrorResponse('Class not found', 404, 'NOT_FOUND'));
+    }
+
+    if (assignment.subjectId) {
+      await syncSubjectRemoval(id, assignment.subjectId);
+      await Student.updateMany(
+        { classId: id, 'electiveSubjects.subjectId': assignment.subjectId },
+        { $pull: { electiveSubjects: { subjectId: assignment.subjectId } } }
+      );
+    }
+
+    if (assignment.facultyId) {
+      invalidateEntityCache('faculty', assignment.facultyId.toString());
+    }
+    invalidateEntityCache('class', id, cls.departmentId?.toString());
+
+    return res.status(200).json({ success: true, data: { message: 'Subject assignment removed' } });
+  } catch (err) {
+    return next(err);
   }
 };
 
 // ── POST /api/classes/:id/subjects/bulk-remove ────────────────────────
 export const bulkRemoveSubjectAssignments = async (req, res, next) => {
-  const maxRetries = 3;
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    const session = await mongoose.startSession();
-    try {
-      await startSafeTransaction(session);
-      const { id } = req.params;
-      const { assignmentIds } = req.body;
+  try {
+    const { id } = req.params;
+    const { assignmentIds } = req.body;
 
-      if (!Array.isArray(assignmentIds) || assignmentIds.length === 0) {
-        await abortSafeTransaction(session);
-        return next(new ErrorResponse('Please provide an array of assignmentIds', 400, 'VAL_001'));
-      }
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return next(new ErrorResponse('Invalid class identifier', 400, 'VAL_001'));
+    }
 
-      const cls = await Class.findOne({ _id: id, isActive: true }).session(session);
-      if (!cls) {
-        await abortSafeTransaction(session);
-        return next(new ErrorResponse('Class not found', 404, 'NOT_FOUND'));
-      }
+    if (!Array.isArray(assignmentIds) || assignmentIds.length === 0) {
+      return next(new ErrorResponse('Please provide an array of assignmentIds', 400, 'VAL_001'));
+    }
 
-      if ((req.user.role === 'hod' || req.user.role === 'ao') && cls.departmentId?.toString() !== req.user.departmentId) {
-        await abortSafeTransaction(session);
-        return next(new ErrorResponse('Access denied', 403, 'AUTH_DEPARTMENT_SCOPE'));
-      }
+    const validTargetIds = [...new Set(
+      assignmentIds
+        .filter((aId) => aId !== null && aId !== undefined && aId !== '')
+        .map((aId) => String(aId).trim())
+        .filter((aId) => mongoose.Types.ObjectId.isValid(aId))
+    )];
 
-      const targetSet = new Set(assignmentIds.map((aId) => String(aId)));
-      const removedSubjectIds = [];
-      const removedFacultyIds = [];
+    if (validTargetIds.length === 0) {
+      return next(new ErrorResponse('Please provide valid assignmentIds', 400, 'VAL_001'));
+    }
 
-      const remaining = [];
-      for (const a of cls.subjectAssignments) {
-        if (targetSet.has(String(a._id))) {
-          if (a.subjectId) removedSubjectIds.push(a.subjectId.toString());
-          if (a.facultyId) removedFacultyIds.push(a.facultyId.toString());
-        } else {
-          remaining.push(a);
+    const cls = await Class.findOne({ _id: id, isActive: true })
+      .select('departmentId semester subjectAssignments semesterSubjects')
+      .lean();
+
+    if (!cls) {
+      return next(new ErrorResponse('Class not found', 404, 'NOT_FOUND'));
+    }
+
+    if ((req.user.role === 'hod' || req.user.role === 'ao') && cls.departmentId?.toString() !== req.user.departmentId?.toString()) {
+      return next(new ErrorResponse('Access denied', 403, 'AUTH_DEPARTMENT_SCOPE'));
+    }
+
+    const targetSet = new Set(validTargetIds);
+    const removedAssignmentIds = [];
+    const legacySubjectIds = [];
+    const removedSubjectIds = [];
+    const removedFacultyIds = [];
+
+    for (const a of cls.subjectAssignments || []) {
+      const assignIdStr = a?._id ? String(a._id) : null;
+      const subjIdStr = a?.subjectId ? String(a.subjectId) : null;
+      const matched =
+        (assignIdStr && targetSet.has(assignIdStr)) ||
+        (subjIdStr && targetSet.has(subjIdStr));
+
+      if (matched) {
+        if (a._id) {
+          removedAssignmentIds.push(a._id);
+        } else if (a.subjectId) {
+          legacySubjectIds.push(a.subjectId);
         }
+        if (a.subjectId) removedSubjectIds.push(a.subjectId);
+        if (a.facultyId) removedFacultyIds.push(String(a.facultyId));
+      }
+    }
+
+    const removedCount = removedAssignmentIds.length + legacySubjectIds.length;
+
+    if (removedCount > 0) {
+      let subjectPull;
+      if (removedAssignmentIds.length > 0 && legacySubjectIds.length > 0) {
+        subjectPull = {
+          $or: [
+            { _id: { $in: removedAssignmentIds } },
+            { subjectId: { $in: legacySubjectIds } },
+          ],
+        };
+      } else if (removedAssignmentIds.length > 0) {
+        subjectPull = { _id: { $in: removedAssignmentIds } };
+      } else {
+        subjectPull = { subjectId: { $in: legacySubjectIds } };
       }
 
-      const removedCount = cls.subjectAssignments.length - remaining.length;
-      cls.subjectAssignments = remaining;
-      await cls.save({ session });
-
-      await commitSafeTransaction(session);
-
-      // Batch sync active batch requests & approvals
-      if (removedSubjectIds.length > 0) {
-        await bulkSyncSubjectRemoval(id, removedSubjectIds);
+      const pullQuery = { subjectAssignments: subjectPull };
+      const semKey = String(cls.semester || 1);
+      const semEntry = cls.semesterSubjects instanceof Map
+        ? cls.semesterSubjects.get(semKey)
+        : cls.semesterSubjects?.[semKey];
+      if (semEntry && Array.isArray(semEntry.subjects) && removedSubjectIds.length > 0) {
+        pullQuery[`semesterSubjects.${semKey}.subjects`] = {
+          subjectId: { $in: removedSubjectIds },
+        };
       }
 
-      for (const fid of removedFacultyIds) {
+      await Class.findOneAndUpdate(
+        { _id: id, isActive: true },
+        { $pull: pullQuery },
+        { returnDocument: 'after' }
+      ).lean();
+
+      const uniqueSubjectIdStrings = [...new Set(removedSubjectIds.map((sid) => sid.toString()))];
+      if (uniqueSubjectIdStrings.length > 0) {
+        await bulkSyncSubjectRemoval(id, uniqueSubjectIdStrings);
+        await Student.updateMany(
+          { classId: id, 'electiveSubjects.subjectId': { $in: removedSubjectIds } },
+          { $pull: { electiveSubjects: { subjectId: { $in: removedSubjectIds } } } }
+        );
+      }
+
+      for (const fid of new Set(removedFacultyIds)) {
         invalidateEntityCache('faculty', fid);
       }
-      invalidateEntityCache('class', id);
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          removedCount,
-          message: `${removedCount} subject mappings removed successfully`,
-        },
-      });
-    } catch (err) {
-      await abortSafeTransaction(session);
-      const isWriteConflict =
-        err.code === 112 ||
-        err.codeName === 'WriteConflict' ||
-        err.message?.includes('Write conflict');
-
-      if (isWriteConflict && attempt < maxRetries) {
-        logger.warn('bulkRemoveSubjectAssignments: Write conflict encountered, retrying attempt', {
-          attempt,
-          classId: req.params.id,
-        });
-        const delay = Math.random() * 50 * Math.pow(2, attempt);
-        await new Promise((r) => setTimeout(r, delay));
-        continue;
-      }
-      return next(err);
-    } finally {
-      session.endSession();
     }
+
+    invalidateEntityCache('class', id, cls.departmentId?.toString());
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        removedCount,
+        message: `${removedCount} subject mappings removed successfully`,
+      },
+    });
+  } catch (err) {
+    return next(err);
   }
 };
 

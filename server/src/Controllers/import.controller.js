@@ -32,7 +32,7 @@ import crypto from 'crypto';
 import { invalidateEntityCache } from '../utils/cacheHooks.js';
 import Task from '../models/Task.js';
 import { startSafeTransaction, commitSafeTransaction, abortSafeTransaction } from '../utils/safeTransaction.js';
-import {bulkSyncMentorUpdate} from "../utils/batchSync.js"
+import { bulkSyncMentorUpdate, resolveStudentAcademicYear } from '../utils/batchSync.js';
 
 const validateEmail = (email) => /^\S+@\S+\.\S+$/.test(email);
 
@@ -451,7 +451,7 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
       }
 
       const existingStudents = await Student.find({ rollNo: { $in: allRolls } })
-        .select('_id rollNo name email classId departmentId semester academicYear')
+        .select('_id rollNo name email classId departmentId semester currentSemester yearOfStudy academicYear')
         .session(session);
       const existingMap = new Map(existingStudents.map((e) => [(e.rollNo || '').toUpperCase(), e]));
       const seenInBatch = new Set();
@@ -490,6 +490,8 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
               existing.classId = cls._id;
               existing.departmentId = cls.departmentId;
               existing.semester = cls.semester;
+              existing.currentSemester = cls.semester;
+              existing.yearOfStudy = resolveStudentAcademicYear(null, cls);
               existing.academicYear = cls.academicYear;
               modified = true;
 
@@ -497,6 +499,11 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
                 if (!oldClassesToPrune.has(oldCid)) oldClassesToPrune.set(oldCid, []);
                 oldClassesToPrune.get(oldCid).push(existing._id);
               }
+            } else if (!existing.yearOfStudy || existing.semester !== cls.semester) {
+              existing.semester = cls.semester;
+              existing.currentSemester = cls.semester;
+              existing.yearOfStudy = resolveStudentAcademicYear(null, cls);
+              modified = true;
             }
 
             if (modified) {
@@ -512,6 +519,8 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
               departmentId: cls.departmentId,
               classId: cls._id,
               semester: cls.semester,
+              currentSemester: cls.semester,
+              yearOfStudy: resolveStudentAcademicYear(null, cls),
               academicYear: cls.academicYear,
               isActive: true,
               isProfileComplete: false,
@@ -646,7 +655,7 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
 
     const allRolls = singleStudents.map((s) => s.rollNo).filter(Boolean);
     const existingStudents = await Student.find({ rollNo: { $in: allRolls } })
-      .select('_id rollNo name email classId departmentId semester academicYear')
+      .select('_id rollNo name email classId departmentId semester currentSemester yearOfStudy academicYear')
       .session(session);
     const existingMap = new Map(existingStudents.map((e) => [(e.rollNo || '').toUpperCase(), e]));
     const seenInBatch = new Set();
@@ -682,6 +691,8 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
           existing.classId = targetClass._id;
           existing.departmentId = targetClass.departmentId;
           existing.semester = targetClass.semester;
+          existing.currentSemester = targetClass.semester;
+          existing.yearOfStudy = resolveStudentAcademicYear(null, targetClass);
           existing.academicYear = targetClass.academicYear;
           modified = true;
 
@@ -689,6 +700,11 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
             if (!oldClassesToPrune.has(oldCid)) oldClassesToPrune.set(oldCid, []);
             oldClassesToPrune.get(oldCid).push(existing._id);
           }
+        } else if (!existing.yearOfStudy || existing.semester !== targetClass.semester) {
+          existing.semester = targetClass.semester;
+          existing.currentSemester = targetClass.semester;
+          existing.yearOfStudy = resolveStudentAcademicYear(null, targetClass);
+          modified = true;
         }
 
         if (modified) {
@@ -703,6 +719,8 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
           classId: targetClass._id,
           departmentId: targetClass.departmentId,
           semester: targetClass.semester,
+          currentSemester: targetClass.semester,
+          yearOfStudy: resolveStudentAcademicYear(null, targetClass),
           academicYear: targetClass.academicYear,
           isActive: true,
           isProfileComplete: false,

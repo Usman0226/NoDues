@@ -158,7 +158,7 @@ const _executeInitiation = async (cls, deadline, initiator, session) => {
 
   // 1. Fetch active students 
   const students = await Student.find({ classId, isActive: true })
-    .select('_id rollNo name mentorId electiveSubjects')
+    .select('_id rollNo name mentorId electiveSubjects yearOfStudy semester currentSemester semesterOverride')
     .session(session)
     .lean();
   
@@ -880,7 +880,7 @@ export const addStudentToBatch = async (req, res, next) => {
     // Serialized reads on active session
     const batch = await NodueBatch.findById(batchId).session(session).lean();
     const student = await Student.findOne({ _id: studentId, isActive: true })
-      .select('_id rollNo name mentorId electiveSubjects classId departmentId')
+      .select('_id rollNo name mentorId electiveSubjects classId departmentId yearOfStudy semester currentSemester semesterOverride')
       .session(session)
       .lean();
 
@@ -911,6 +911,7 @@ export const addStudentToBatch = async (req, res, next) => {
 
     const cls = await Class.findById(batch.classId)
       .select('name departmentId semester academicYear classTeacherId subjectAssignments')
+      .populate('departmentId', 'name')
       .session(session)
       .lean();
 
@@ -919,44 +920,24 @@ export const addStudentToBatch = async (req, res, next) => {
       ? await Faculty.findById(cls.classTeacherId).select('name').session(session).lean()
       : null;
 
-    const snapshot = {};
-    // Note: HoD/AO clearance removed per user request (2026-04-29); HoD exercises oversight and override authority only.
-
-    // Regular subjects
-    for (const s of cls.subjectAssignments ?? []) {
-      if (!s.facultyId || s.isElective) continue;
-      snapshot[s.subjectId.toString()] = {
-        facultyId: s.facultyId, facultyName: s.facultyName,
-        subjectId: s.subjectId, subjectName: s.subjectName, subjectCode: s.subjectCode,
-        roleTag: 'faculty', approvalType: 'subject',
-      };
+    const mentor = student.mentorId
+      ? await Faculty.findById(student.mentorId).select('name').session(session).lean()
+      : null;
+    const mentorMap = new Map();
+    if (student.mentorId && mentor) {
+      mentorMap.set(student.mentorId.toString(), mentor.name);
     }
 
-    if (cls.classTeacherId) {
-      snapshot['classTeacher'] = {
-        facultyId: cls.classTeacherId, facultyName: ctInfo?.name ?? null,
-        roleTag: 'classTeacher', approvalType: 'classTeacher',
-        subjectName: 'Class Teacher',
-      };
-    }
+    const coCurricularItems = await CoCurricularType.find({
+      departmentId: cls.departmentId?._id || cls.departmentId,
+      isActive: true,
+    }).populate('coordinatorId', 'name').session(session).lean();
 
-    if (student.mentorId) {
-      const mentor = await Faculty.findById(student.mentorId).select('name').session(session).lean();
-      snapshot['mentor'] = {
-        facultyId: student.mentorId, facultyName: mentor?.name ?? null,
-        roleTag: 'mentor', approvalType: 'mentor',
-        subjectName: 'Mentor',
-      };
-    }
-
-    for (const e of student.electiveSubjects ?? []) {
-      if (!e.facultyId) continue;
-      snapshot[e.subjectId.toString()] = {
-        facultyId: e.facultyId, facultyName: e.facultyName,
-        subjectId: e.subjectId, subjectName: e.subjectName, subjectCode: e.subjectCode,
-        roleTag: 'faculty', approvalType: 'subject',
-      };
-    }
+    const snapshot = generateStudentSnapshotData(student, cls, {
+      ctInfo,
+      mentorMap,
+      coCurricularItems,
+    });
 
     // ── Create Documents ─────────────────────────────────────────────────────
     const requestId = new mongoose.Types.ObjectId();
@@ -973,22 +954,30 @@ export const addStudentToBatch = async (req, res, next) => {
       status: 'pending',
     }], { session });
 
-    const approvals = Object.values(snapshot).map(f => ({
-      requestId,
-      batchId,
-      studentId,
-      studentRollNo: student.rollNo,
-      studentName: student.name,
-      facultyId: f.facultyId,
-      subjectId: f.subjectId ?? null,
-      subjectName: f.subjectName ?? null,
-      approvalType: f.approvalType,
-      roleTag: f.roleTag,
-      action: 'pending',
-    }));
+    const approvals = Object.values(snapshot)
+      .filter((f) => Boolean(f.facultyId))
+      .map((f) => ({
+        requestId,
+        batchId,
+        studentId,
+        studentRollNo: student.rollNo,
+        studentName: student.name,
+        facultyId: f.facultyId,
+        subjectId: f.subjectId ?? null,
+        subjectName: f.subjectName ?? null,
+        itemTypeId: f.itemTypeId ?? null,
+        itemTypeName: f.itemTypeName ?? null,
+        itemCode: f.itemCode ?? null,
+        isOptional: f.isOptional ?? false,
+        approvalType: f.approvalType,
+        roleTag: f.roleTag,
+        action: f.approvalType === 'coCurricular' ? 'not_submitted' : 'pending',
+      }));
 
-    await NodueApproval.insertMany(approvals, { session });
-    await NodueBatch.findByIdAndUpdate(batchId, { $inc: { totalStudents: 1 } }, { session });
+    if (approvals.length > 0) {
+      await NodueApproval.insertMany(approvals, getSessionOptions(session));
+    }
+    await NodueBatch.findByIdAndUpdate(batchId, { $inc: { totalStudents: 1 } }, getSessionOptions(session));
 
     await commitSafeTransaction(session);
 

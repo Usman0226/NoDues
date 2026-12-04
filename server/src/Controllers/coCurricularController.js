@@ -14,28 +14,36 @@ import { startSafeTransaction, commitSafeTransaction, abortSafeTransaction } fro
 import { createNotification } from './notification.controller.js';
 import { invalidateStudentStatusCache } from './studentPortalController.js';
 import * as batchSync from '../utils/batchSync.js';
+import { bulkRecalcRequestStatus } from './approvalController.js';
+
+const isDeptScopedRole = (role) => role === 'hod' || role === 'ao';
 
 // ── GET /api/co-curricular-types ──────────────────────────────────────────────
 const invalidateCoCurricularCache = (departmentId) => {
   const keys = cache.keys().filter(
-    (k) => k === `co_curricular:all` || k === `co_curricular:dept:${departmentId}`
+    (k) =>
+      k === 'co_curricular:all' ||
+      k.startsWith('co_curricular:all:') ||
+      k === `co_curricular:dept:${departmentId}` ||
+      k.startsWith(`co_curricular:dept:${departmentId}:`)
   );
   if (keys.length) cache.del(keys);
 };
 
 export const getCoCurricularTypes = async (req, res, next) => {
   try {
-    const { departmentId } = req.query;
-    const query = { isActive: { $ne: false } };
+    const { departmentId, includeInactive } = req.query;
+    const showInactive = includeInactive === 'true' || includeInactive === true;
+    const query = showInactive ? {} : { isActive: { $ne: false } };
 
-    if (req.user.role === 'hod') {
+    if (isDeptScopedRole(req.user.role)) {
       query.departmentId = req.user.departmentId;
     } else if (departmentId) {
       query.departmentId = departmentId;
     }
 
-    const scopeId = req.user.role === 'hod' ? req.user.departmentId : (departmentId ?? 'all');
-    const cacheKey = `co_curricular:${scopeId === 'all' ? 'all' : `dept:${scopeId}`}`;
+    const scopeId = isDeptScopedRole(req.user.role) ? req.user.departmentId : (departmentId ?? 'all');
+    const cacheKey = `co_curricular:${scopeId === 'all' ? 'all' : `dept:${scopeId}`}:inc_${showInactive}`;
 
     const cached = cache.get(cacheKey);
     if (cached) return res.status(200).json({ success: true, data: cached });
@@ -62,20 +70,22 @@ export const createCoCurricularType = async (req, res, next) => {
 
     // Determine target departmentId
     let departmentId = bodyDeptId;
-    if (req.user.role === 'hod') {
+    if (isDeptScopedRole(req.user.role)) {
       departmentId = req.user.departmentId;
     }
 
-    if (!name || !code || !departmentId || !applicableYears?.length) {
-      return next(new ErrorResponse('Required fields missing', 400));
+    const normalizedYears = batchSync.normalizeApplicableYears(applicableYears);
+
+    if (!name || !code || !departmentId || normalizedYears.length === 0) {
+      return next(new ErrorResponse('Required fields missing (name, code, department, and at least one applicable year 1-4)', 400));
     }
 
     if (!requiresMentorApproval && !requiresClassTeacherApproval && !coordinatorId) {
       return next(new ErrorResponse('Either a Coordinator must be selected, Mentor Approval must be required, or Class Teacher Approval must be required', 400));
     }
 
-    // HoD Scope Check ( redundant if we infer, but kept for explicit validation if admin sends a different deptId)
-    if (req.user.role === 'hod' && departmentId.toString() !== req.user.departmentId.toString()) {
+    // HoD/AO Scope Check
+    if (isDeptScopedRole(req.user.role) && departmentId.toString() !== req.user.departmentId.toString()) {
       return next(new ErrorResponse('Access denied: You can only create items for your own department', 403));
     }
 
@@ -92,7 +102,7 @@ export const createCoCurricularType = async (req, res, next) => {
       name,
       code,
       departmentId,
-      applicableYears,
+      applicableYears: normalizedYears,
       coordinatorId: coordinatorId || undefined,
       fields: fields || [],
       isOptional: isOptional || false,
@@ -106,13 +116,12 @@ export const createCoCurricularType = async (req, res, next) => {
     }
 
     // ── RETROACTIVE ADDITION TO ACTIVE BATCHES ─────────────────────────────
-    // Offload to batchSync for robust edge-case handling
-    batchSync.syncCoCurricularAddition(type._id);
+    await batchSync.syncCoCurricularAddition(type._id);
 
     logger.audit('CO_CURRICULAR_TYPE_CREATED', {
       actor: req.user.userId,
       resource_id: type._id.toString(),
-      details: { name, code }
+      details: { name, code, applicableYears: normalizedYears }
     });
 
     invalidateCoCurricularCache(departmentId);
@@ -131,15 +140,32 @@ export const createCoCurricularType = async (req, res, next) => {
 export const updateCoCurricularType = async (req, res, next) => {
   try {
     const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return next(new ErrorResponse('Invalid co-curricular type identifier', 400));
+    }
+
     const { name, code, applicableYears, coordinatorId, fields, isOptional, requiresMentorApproval, requiresClassTeacherApproval } = req.body;
     
     const type = await CoCurricularType.findById(id);
     if (!type) return next(new ErrorResponse('Type not found', 404));
+
+    if (isDeptScopedRole(req.user.role) && type.departmentId.toString() !== req.user.departmentId.toString()) {
+      return next(new ErrorResponse('Access denied: You can only update items for your own department', 403));
+    }
+
+    let normalizedYears;
+    if (applicableYears !== undefined) {
+      normalizedYears = batchSync.normalizeApplicableYears(applicableYears);
+      if (normalizedYears.length === 0) {
+        return next(new ErrorResponse('At least one valid applicable year (1-4) is required', 400));
+      }
+    }
+
     const updates = Object.fromEntries(
       Object.entries({
         name,
         code,
-        applicableYears,
+        applicableYears: normalizedYears,
         coordinatorId,
         fields,
         isOptional,
@@ -148,10 +174,20 @@ export const updateCoCurricularType = async (req, res, next) => {
       }).filter(([, v]) => v !== undefined)
     );
 
+    const finalRequiresMentor = updates.requiresMentorApproval ?? type.requiresMentorApproval;
+    const finalRequiresCT = updates.requiresClassTeacherApproval ?? type.requiresClassTeacherApproval;
 
-    if ((requiresMentorApproval || requiresClassTeacherApproval) && !coordinatorId) {
-       updates.$unset = { coordinatorId: 1 };
-       delete updates.coordinatorId;
+    if ((finalRequiresMentor || finalRequiresCT) && !coordinatorId) {
+      updates.$unset = { coordinatorId: 1 };
+      delete updates.coordinatorId;
+    }
+
+    const finalCoordinatorId = updates.$unset?.coordinatorId
+      ? null
+      : (updates.coordinatorId !== undefined ? updates.coordinatorId : type.coordinatorId);
+
+    if (!finalRequiresMentor && !finalRequiresCT && !finalCoordinatorId) {
+      return next(new ErrorResponse('Either a Coordinator must be selected, Mentor Approval must be required, or Class Teacher Approval must be required', 400));
     }
 
     let faculty = null;
@@ -162,10 +198,10 @@ export const updateCoCurricularType = async (req, res, next) => {
       await Faculty.findByIdAndUpdate(updates.coordinatorId, { $addToSet: { roleTags: 'coordinator' } });
     }
 
-    const updatedType = await CoCurricularType.findByIdAndUpdate(id, updates, { new: true, runValidators: true });
+    const updatedType = await CoCurricularType.findByIdAndUpdate(id, updates, { returnDocument: 'after', runValidators: true });
 
     // ── SYNC CHANGES TO ACTIVE BATCHES ─────────────────────────────────────
-    batchSync.syncCoCurricularUpdate(updatedType._id);
+    await batchSync.syncCoCurricularUpdate(updatedType._id);
 
     logger.audit('CO_CURRICULAR_TYPE_UPDATED', {
       actor: req.user.userId,
@@ -215,14 +251,14 @@ export const assignCoCurricularToMentors = async (req, res, next) => {
     const type = await CoCurricularType.findOne({ _id: id, isActive: true }).lean();
     if (!type) return next(new ErrorResponse('Co-curricular type not found', 404));
 
-    // HoD Scope Check
-    if (req.user.role === 'hod' && type.departmentId.toString() !== req.user.departmentId.toString()) {
+    // HoD/AO Scope Check
+    if (isDeptScopedRole(req.user.role) && type.departmentId.toString() !== req.user.departmentId.toString()) {
       return next(new ErrorResponse('Access denied: You can only manage your department\'s items', 403));
     }
 
     // Derive semester set from applicableYears (year Y → semesters 2Y-1, 2Y)
     const semesterSet = new Set();
-    for (const yr of type.applicableYears) {
+    for (const yr of batchSync.normalizeApplicableYears(type.applicableYears)) {
       semesterSet.add(2 * yr - 1);
       semesterSet.add(2 * yr);
     }
@@ -231,6 +267,7 @@ export const assignCoCurricularToMentors = async (req, res, next) => {
       departmentId: type.departmentId,
       semester: { $in: [...semesterSet] },
       isActive: true,
+      isMaster: { $ne: true },
     }).select('_id classTeacherId').lean();
 
     if (!classes.length) {
@@ -273,6 +310,17 @@ export const assignCoCurricularToMentors = async (req, res, next) => {
       requestMap.set(`${r.studentId}:${r.batchId}`, r);
     }
 
+    const facultyLookupIds = [
+      ...new Set([
+        ...students.map((s) => s.mentorId?.toString()).filter(Boolean),
+        ...classes.map((c) => c.classTeacherId?.toString()).filter(Boolean),
+      ]),
+    ];
+    const facultyLookupDocs = facultyLookupIds.length > 0
+      ? await Faculty.find({ _id: { $in: facultyLookupIds } }).select('name').lean()
+      : [];
+    const facultyNameMap = new Map(facultyLookupDocs.map((f) => [f._id.toString(), f.name]));
+
     let skipped = 0;
     let skippedNoRequest = 0;
     const approvalDocs = [];
@@ -296,9 +344,9 @@ export const assignCoCurricularToMentors = async (req, res, next) => {
           continue;
         }
         assignedFacultyId = student.mentorId;
+        facultyName = facultyNameMap.get(student.mentorId.toString()) || "Student's Mentor";
         roleTag = 'coCurricular_mentor';
         subjectNameLabel = `Mentor Clearance – ${type.name}`;
-        // Note: facultyName will be fetched via populate or left as null for snapshot update logic below
       } else if (mode === 'per_class_teacher') {
         const cls = classMap.get(student.classId.toString());
         if (!cls?.classTeacherId) {
@@ -306,6 +354,7 @@ export const assignCoCurricularToMentors = async (req, res, next) => {
           continue;
         }
         assignedFacultyId = cls.classTeacherId;
+        facultyName = facultyNameMap.get(cls.classTeacherId.toString()) || 'Class Teacher';
         roleTag = 'coCurricular_classTeacher';
         subjectNameLabel = `Class Teacher Clearance – ${type.name}`;
       }
@@ -390,13 +439,20 @@ export const assignCoCurricularToMentors = async (req, res, next) => {
           const idx = req.facultySnapshot.findIndex(f => f.itemTypeId?.toString() === type._id.toString());
           if (idx !== -1) req.facultySnapshot[idx] = update.snapshot;
           else req.facultySnapshot.push(update.snapshot);
-        } else if (req.facultySnapshot) {
+        } else {
+          req.facultySnapshot = req.facultySnapshot || {};
           req.facultySnapshot[type._id.toString()] = update.snapshot;
           req.markModified('facultySnapshot');
         }
         reqOps.push(req.save());
       }
       await Promise.all(reqOps);
+      await bulkRecalcRequestStatus(reqIds);
+
+      invalidateEntityCache('student', 'all');
+      for (const bid of batchIds) {
+        invalidateEntityCache('batch', bid.toString(), type.departmentId?.toString() || null);
+      }
     }
 
     logger.audit('CO_CURRICULAR_ASSIGNED', {
@@ -435,7 +491,7 @@ export const deleteCoCurricularType = async (req, res, next) => {
     const type = await CoCurricularType.findById(id);
     if (!type) return next(new ErrorResponse('Item type not found', 404));
 
-    if (req.user.role === 'hod' && type.departmentId.toString() !== req.user.departmentId.toString()) {
+    if (isDeptScopedRole(req.user.role) && type.departmentId.toString() !== req.user.departmentId.toString()) {
       return next(new ErrorResponse('Access denied: You cannot remove items from other departments', 403));
     }
 
@@ -443,7 +499,7 @@ export const deleteCoCurricularType = async (req, res, next) => {
     await type.save();
 
     // Sync removal from active batches
-    batchSync.syncCoCurricularRemoval(type.departmentId, type._id);
+    await batchSync.syncCoCurricularRemoval(type.departmentId, type._id);
 
     logger.audit('CO_CURRICULAR_TYPE_DEACTIVATED', {
       actor: req.user.userId,
@@ -467,12 +523,13 @@ export const activateCoCurricularType = async (req, res, next) => {
     const type = await CoCurricularType.findById(id);
     if (!type) return next(new ErrorResponse('Item type not found', 404));
 
-    if (req.user.role === 'hod' && type.departmentId.toString() !== req.user.departmentId.toString()) {
+    if (isDeptScopedRole(req.user.role) && type.departmentId.toString() !== req.user.departmentId.toString()) {
       return next(new ErrorResponse('Access denied: You cannot activate items from other departments', 403));
     }
 
     type.isActive = true;
     await type.save();
+    await batchSync.syncCoCurricularAddition(type._id);
 
     logger.audit('CO_CURRICULAR_TYPE_ACTIVATED', {
       actor: req.user.userId,
@@ -508,14 +565,12 @@ export const submitCoCurricular = async (req, res, next) => {
       return next(new ErrorResponse('Resource not found', 404));
     }
 
-    // Infer student year if not explicitly set
-    let studentYear = student.yearOfStudy;
-    if (!studentYear && student.classId && student.classId.semester) {
-        studentYear = student.classId.semester > 2 ? Math.ceil(student.classId.semester / 2) : 1;
-    }
+    // Derive authoritative student year from class semester first, then student record
+    const studentYear = batchSync.resolveStudentAcademicYear(student, student.classId);
+    const applicableYears = batchSync.normalizeApplicableYears(type.applicableYears);
 
     // Validate if applicable to student's year
-    if (!studentYear || !type.applicableYears.includes(studentYear)) {
+    if (!applicableYears.includes(studentYear)) {
       await abortSafeTransaction(session);
       return next(new ErrorResponse(`Not applicable to your year (detected year: ${studentYear})`, 400));
     }
@@ -617,7 +672,10 @@ export const submitCoCurricular = async (req, res, next) => {
         );
 
         // Update snapshot to reflect latest faculty choice
-        const request = await mongoose.model('NodueRequest').findOne({ _id: approval.requestId }).session(session);
+        const targetRequestId = approval?.requestId;
+        const request = targetRequestId
+          ? await mongoose.model('NodueRequest').findOne({ _id: targetRequestId }).session(session)
+          : await mongoose.model('NodueRequest').findOne({ batchId: activeBatch._id, studentId: student._id }).session(session);
         if (request) {
             if (Array.isArray(request.facultySnapshot)) {
                 const idx = request.facultySnapshot.findIndex(f => f.itemTypeId?.toString() === type._id.toString());

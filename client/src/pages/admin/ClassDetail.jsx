@@ -101,14 +101,24 @@ const ClassDetail = () => {
   const classData = useMemo(() => response?.data || {}, [response?.data]);
   const students = useMemo(() => classData?.students || [], [classData?.students]);
   const subjects = useMemo(() => {
-    if (Array.isArray(classData?.subjectAssignments) && classData.subjectAssignments.length > 0) {
-      return classData.subjectAssignments;
-    }
-    if (Array.isArray(classData?.subjects) && classData.subjects.length > 0) {
-      return classData.subjects;
-    }
-    return classData?.subjectAssignments || classData?.subjects || [];
+    const raw = (Array.isArray(classData?.subjectAssignments) && classData.subjectAssignments.length > 0)
+      ? classData.subjectAssignments
+      : (Array.isArray(classData?.subjects) && classData.subjects.length > 0)
+        ? classData.subjects
+        : (classData?.subjectAssignments || classData?.subjects || []);
+    return raw.map((item) => ({
+      ...item,
+      _id: item._id || item.assignmentId || item.subjectId,
+    }));
   }, [classData?.subjectAssignments, classData?.subjects]);
+
+  useEffect(() => {
+    const validIds = new Set(subjects.map((s) => s._id).filter(Boolean));
+    setSelectedMappingIds((prev) => {
+      const next = prev.filter((id) => validIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [subjects]);
   const pastBatches = useMemo(() => classData?.batchHistory || [], [classData?.batchHistory]);
   const activeBatch = classData?.activeBatch;
   const tabs = useMemo(() => {
@@ -380,13 +390,23 @@ const ClassDetail = () => {
   }, []);
 
   const handleDeleteSubjectConfirm = async () => {
+    const assignmentId = selectedSubject?._id || selectedSubject?.assignmentId || selectedSubject?.subjectId;
+    if (!assignmentId) {
+      toast.error('Invalid subject mapping identifier');
+      setShowDeleteSubject(false);
+      setSelectedSubject(null);
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const assignmentId = selectedSubject._id || selectedSubject.assignmentId;
       await removeClassSubject(classId, assignmentId);
       toast.success('Mapping removed');
+      setSelectedMappingIds((prev) => prev.filter((id) => id !== assignmentId));
       setShowDeleteSubject(false);
-      fetchClass();
+      setSelectedSubject(null);
+      await queryClient.invalidateQueries({ queryKey: ['class', classId] });
+      queryClient.invalidateQueries({ queryKey: ['classes'] });
     } catch (err) {
       toast.error(err?.message || 'Failed to remove mapping');
     } finally {
@@ -675,7 +695,7 @@ const ClassDetail = () => {
       label: 'Handling Faculty', 
       width: '180px', 
       render: (v, row) => {
-        const assignmentId = row._id || row.assignmentId;
+        const assignmentId = row._id || row.assignmentId || row.subjectId;
         const assignedId = v?._id ? String(v._id) : null;
         const assignedName = v?.name || null;
         const assignedValue = assignedId || (assignedName ? `named:${assignedName}` : undefined);
@@ -759,15 +779,20 @@ const ClassDetail = () => {
   };
 
   const handleBulkRemoveSubjects = async () => {
-    if (!selectedMappingIds.length) return;
+    const idsToRemove = selectedMappingIds.filter(Boolean);
+    if (!idsToRemove.length) {
+      setShowBulkRemoveSubjects(false);
+      return;
+    }
     setSubmitting(true);
     try {
-      const res = await bulkRemoveClassSubjects(classId, selectedMappingIds);
-      const count = res?.data?.removedCount ?? selectedMappingIds.length;
+      const res = await bulkRemoveClassSubjects(classId, idsToRemove);
+      const count = res?.data?.removedCount ?? idsToRemove.length;
       toast.success(`${count} subject ${count === 1 ? 'mapping' : 'mappings'} removed`);
       setShowBulkRemoveSubjects(false);
       setSelectedMappingIds([]);
-      fetchClass();
+      await queryClient.invalidateQueries({ queryKey: ['class', classId] });
+      queryClient.invalidateQueries({ queryKey: ['classes'] });
     } catch (err) {
       toast.error(err?.message || 'Failed to remove mappings');
     } finally {
@@ -1521,7 +1546,12 @@ const ClassDetail = () => {
 
       <ConfirmModal
         isOpen={showDeleteSubject}
-        onClose={() => setShowDeleteSubject(false)}
+        onClose={() => {
+          if (!submitting) {
+            setShowDeleteSubject(false);
+            setSelectedSubject(null);
+          }
+        }}
         onConfirm={handleDeleteSubjectConfirm}
         title="Remove Subject"
         description={`Are you sure you want to remove ${selectedSubject?.subjectName} from this class? Any pending dues for this subject will also be cancelled.`}
@@ -1626,7 +1656,9 @@ const ClassDetail = () => {
 
       <ConfirmModal
         isOpen={showBulkRemoveSubjects}
-        onClose={() => setShowBulkRemoveSubjects(false)}
+        onClose={() => {
+          if (!submitting) setShowBulkRemoveSubjects(false);
+        }}
         onConfirm={handleBulkRemoveSubjects}
         title="Bulk Remove Mappings"
         description={`Are you sure you want to remove ${selectedMappingIds.length} subject mappings from this academic group? Faculty handlers will lose access to these clearance records.`}

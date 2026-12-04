@@ -186,10 +186,15 @@ classSchema.post('save', function(doc) {
   invalidateEntityCache('class', doc._id, doc.departmentId);
 });
 
-classSchema.post('findOneAndUpdate', async function() {
+classSchema.post('findOneAndUpdate', async function(doc) {
+  if (doc) {
+    invalidateEntityCache('class', doc._id, doc.departmentId);
+    return;
+  }
   const query = this.getQuery();
-  const doc = await this.model.findOne(query);
-  if (doc) invalidateEntityCache('class', doc._id, doc.departmentId);
+  const fallbackQuery = query?._id ? { _id: query._id } : query;
+  const found = await this.model.findOne(fallbackQuery).select('_id departmentId').lean();
+  if (found) invalidateEntityCache('class', found._id, found.departmentId);
 });
 
 export default mongoose.model('Class', classSchema);

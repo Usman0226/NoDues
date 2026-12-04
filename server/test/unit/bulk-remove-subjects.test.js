@@ -228,4 +228,198 @@ describe('Bulk Remove Subject Assignments & Write Conflict Prevention', () => {
     assert.equal(updatedReq.facultySnapshot[subject2._id.toString()], undefined);
     assert.notEqual(updatedReq.facultySnapshot[subject3._id.toString()], undefined);
   });
+
+  it('does not re-populate removed subjects on GET /api/classes/:id even when peer or master classes have subjects', async () => {
+    // Create a peer class and a master class in the same department & semester with subjects
+    await Class.create([
+      {
+        name: 'CSD-B',
+        semester: 5,
+        academicYear: '2026-27',
+        departmentId: testDepartment._id,
+        isActive: true,
+        subjectAssignments: [
+          {
+            subjectId: subject1._id,
+            subjectCode: subject1.code,
+            subjectName: subject1.name,
+            isElective: false,
+          },
+        ],
+      },
+      {
+        name: 'Semester 5 Curriculum Master',
+        semester: 5,
+        academicYear: '2026-27',
+        departmentId: testDepartment._id,
+        isMaster: true,
+        isActive: true,
+        subjectAssignments: [
+          {
+            subjectId: subject2._id,
+            subjectCode: subject2.code,
+            subjectName: subject2.name,
+            isElective: false,
+          },
+        ],
+      },
+    ]);
+
+    const allAssignmentIds = testClass.subjectAssignments.map((a) => a._id.toString());
+    const delRes = await request(app)
+      .post(`/api/classes/${testClass._id}/subjects/bulk-remove`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ assignmentIds: allAssignmentIds });
+
+    assert.equal(delRes.status, 200);
+    assert.equal(delRes.body.data.removedCount, 3);
+
+    const getRes = await request(app)
+      .get(`/api/classes/${testClass._id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    assert.equal(getRes.status, 200);
+    assert.equal(getRes.body.data.subjectAssignments.length, 0);
+
+    const dbClass = await Class.findById(testClass._id).lean();
+    assert.equal(dbClass.subjectAssignments.length, 0);
+  });
+
+  it('handles concurrent single DELETE subject removals without WriteConflict errors', async () => {
+    const deletePromises = testClass.subjectAssignments.map((a) =>
+      request(app)
+        .delete(`/api/classes/${testClass._id}/subjects/${a._id}`)
+        .set('Authorization', `Bearer ${adminToken}`)
+    );
+
+    const results = await Promise.all(deletePromises);
+    for (const res of results) {
+      assert.equal(res.status, 200);
+      assert.equal(res.body.success, true);
+    }
+
+    const getRes = await request(app)
+      .get(`/api/classes/${testClass._id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    assert.equal(getRes.status, 200);
+    assert.equal(getRes.body.data.subjectAssignments.length, 0);
+  });
+
+  it('supports fallback removal by subjectId, cleans student electives & semesterSubjects, and rejects invalid IDs', async () => {
+    const electiveSubj = await Subject.create({
+      name: 'Cloud Computing',
+      code: '23CSD304E',
+      departmentId: testDepartment._id,
+      isElective: true,
+      isActive: true,
+    });
+
+    // Attach elective to class both in legacy subjectAssignments (with raw insert lacking _id) and semesterSubjects
+    await Class.collection.updateOne(
+      { _id: testClass._id },
+      {
+        $push: {
+          subjectAssignments: {
+            subjectId: electiveSubj._id,
+            subjectCode: electiveSubj.code,
+            subjectName: electiveSubj.name,
+            isElective: true,
+            facultyId: faculty1._id,
+            facultyName: faculty1.name,
+          },
+        },
+        $set: {
+          'semesterSubjects.5': {
+            subjects: [
+              {
+                subjectId: electiveSubj._id,
+                subjectCode: electiveSubj.code,
+                subjectName: electiveSubj.name,
+                isElective: true,
+                facultyId: faculty1._id,
+                facultyName: faculty1.name,
+              },
+            ],
+            status: 'active',
+          },
+        },
+      }
+    );
+
+    const student = await Student.create({
+      name: 'Jane Doe',
+      rollNo: '23CSD002',
+      email: 'jane@mits.ac.in',
+      departmentId: testDepartment._id,
+      classId: testClass._id,
+      isActive: true,
+      electiveSubjects: [
+        {
+          subjectId: electiveSubj._id,
+          subjectCode: electiveSubj.code,
+          subjectName: electiveSubj.name,
+          facultyId: faculty1._id,
+          facultyName: faculty1.name,
+        },
+      ],
+    });
+
+    // Invalid assignmentId should return 400 cleanly
+    const invalidRes = await request(app)
+      .delete(`/api/classes/${testClass._id}/subjects/undefined`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    assert.equal(invalidRes.status, 400);
+    assert.equal(invalidRes.body.error.code, 'VAL_001');
+
+    // Remove by subjectId fallback
+    const removeRes = await request(app)
+      .delete(`/api/classes/${testClass._id}/subjects/${electiveSubj._id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    assert.equal(removeRes.status, 200);
+
+    const updatedClass = await Class.findById(testClass._id).lean();
+    assert.equal(
+      updatedClass.subjectAssignments.some((a) => String(a.subjectId) === String(electiveSubj._id)),
+      false
+    );
+    assert.equal(updatedClass.semesterSubjects['5'].subjects.length, 0);
+
+    const updatedStudent = await Student.findById(student._id).lean();
+    assert.equal(updatedStudent.electiveSubjects.length, 0);
+  });
+
+  it('rejects cross-department HoD removal and handles idempotent bulk-remove calls', async () => {
+    const otherDept = await Department.create({
+      name: 'Mechanical Engineering',
+      code: 'MECH',
+      isActive: true,
+    });
+    const otherHodToken = signTestToken({
+      userId: new mongoose.Types.ObjectId(),
+      role: 'hod',
+      departmentId: otherDept._id.toString(),
+    });
+
+    const assignId = testClass.subjectAssignments[0]._id.toString();
+
+    const forbiddenRes = await request(app)
+      .delete(`/api/classes/${testClass._id}/subjects/${assignId}`)
+      .set('Authorization', `Bearer ${otherHodToken}`);
+    assert.equal(forbiddenRes.status, 403);
+
+    // Valid bulk remove followed by idempotent repeat
+    const first = await request(app)
+      .post(`/api/classes/${testClass._id}/subjects/bulk-remove`)
+      .set('Authorization', `Bearer ${hodToken}`)
+      .send({ assignmentIds: [assignId, assignId, null, 'bad-id'] });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.data.removedCount, 1);
+
+    const second = await request(app)
+      .post(`/api/classes/${testClass._id}/subjects/bulk-remove`)
+      .set('Authorization', `Bearer ${hodToken}`)
+      .send({ assignmentIds: [assignId] });
+    assert.equal(second.status, 200);
+    assert.equal(second.body.data.removedCount, 0);
+  });
 });

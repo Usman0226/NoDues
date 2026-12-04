@@ -21,7 +21,8 @@ import {
   bulkSyncMentorUpdate,
   bulkSyncStudentDeactivation,
   syncClassChange,
-  generateStudentSnapshotData
+  generateStudentSnapshotData,
+  resolveStudentAcademicYear,
 } from '../utils/batchSync.js';
 import CoCurricularType from '../models/CoCurricularType.js';
 import { startSafeTransaction, commitSafeTransaction, abortSafeTransaction, getSessionOptions } from '../utils/safeTransaction.js';
@@ -138,12 +139,17 @@ export const createStudent = async (req, res, next) => {
       return next(new ErrorResponse('Access denied', 403, 'AUTH_DEPARTMENT_SCOPE'));
     }
 
+    const resolvedYearOfStudy = (yearOfStudy !== undefined && yearOfStudy !== null && yearOfStudy !== '')
+      ? Number(yearOfStudy)
+      : resolveStudentAcademicYear(null, cls);
+
     const student = await Student.create([{
       rollNo, name, email, classId,
       departmentId: cls.departmentId,
       semester:     cls.semester,
+      currentSemester: cls.semester,
       academicYear: cls.academicYear,
-      yearOfStudy:  yearOfStudy ?? null,
+      yearOfStudy:  resolvedYearOfStudy,
     }], getSessionOptions(session));
 
     await Class.findByIdAndUpdate(classId, { $addToSet: { studentIds: student[0]._id } }, getSessionOptions(session));
@@ -307,7 +313,8 @@ export const updateStudent = async (req, res, next) => {
     }
 
     if (email       !== undefined) student.email       = email;
-    if (yearOfStudy !== undefined) student.yearOfStudy = yearOfStudy;
+    const hasExplicitYear = yearOfStudy !== undefined && yearOfStudy !== null && yearOfStudy !== '';
+    if (hasExplicitYear) student.yearOfStudy = Number(yearOfStudy);
     if (name        !== undefined) student.name        = name;
     if (rollNo      !== undefined) student.rollNo      = rollNo;
     
@@ -330,7 +337,11 @@ export const updateStudent = async (req, res, next) => {
       student.classId = classId;
       student.departmentId = cls.departmentId;
       student.semester = cls.semester;
+      student.currentSemester = cls.semester;
       student.academicYear = cls.academicYear;
+      if (!hasExplicitYear) {
+        student.yearOfStudy = resolveStudentAcademicYear(null, cls);
+      }
       
       await Class.findByIdAndUpdate(oldClassId, { $pull: { studentIds: student._id } }, getSessionOptions(session));
       await Class.findByIdAndUpdate(classId, { $addToSet: { studentIds: student._id } }, getSessionOptions(session));
