@@ -9,7 +9,7 @@ import NodueApproval from '../models/NodueApproval.js';
 import ErrorResponse from '../utils/errorResponse.js';
 import cache from '../config/cache.js';
 import logger from '../utils/logger.js';
-import { syncSubjectRemoval, bulkSyncSubjectRemoval, syncSubjectUpdate, syncSubjectAddition, bulkSyncClassTeacherUpdate } from '../utils/batchSync.js';
+import { syncSubjectRemoval, bulkSyncSubjectRemoval, syncSubjectUpdate, syncSubjectAddition, syncClassSubjectMappings, bulkSyncClassTeacherUpdate } from '../utils/batchSync.js';
 import { startSafeTransaction, commitSafeTransaction, abortSafeTransaction, getSessionOptions, executeSafeTransaction } from '../utils/safeTransaction.js';
 import { invalidateEntityCache } from '../utils/cacheHooks.js';
 import { findActiveMatchingClass, withClassLock, buildClassLockKey } from '../utils/classIdentity.js';
@@ -562,6 +562,7 @@ export const addSubjectAssignment = async (req, res, next) => {
         subjectId: assignment.subjectId,
         subjectName: assignment.subjectName,
         subjectCode: assignment.subjectCode,
+        isElective: assignment.isElective,
         facultyId: assignment.facultyId,
         facultyName: assignment.facultyName
     });
@@ -648,6 +649,8 @@ export const updateSubjectAssignment = async (req, res, next) => {
 
     // ✅ Sync AFTER commit
     await syncSubjectUpdate(id, assignment.subjectId, {
+      subjectName: assignment.subjectName,
+      isElective: assignment.isElective,
       facultyId: assignment.facultyId,
       facultyName: assignment.facultyName,
       subjectCode: assignment.subjectCode
@@ -911,6 +914,15 @@ export const cloneSubjects = async (req, res, next) => {
       return next(new ErrorResponse('Cannot clone from self', 400, 'VALIDATION_ERROR'));
     }
 
+    const beforeSubjects = (cls.subjectAssignments || []).map((a) => ({
+      subjectId: a.subjectId,
+      subjectName: a.subjectName,
+      subjectCode: a.subjectCode,
+      isElective: a.isElective,
+      facultyId: a.facultyId,
+      facultyName: a.facultyName,
+    }));
+
     const cloned = source.subjectAssignments.map((a) => ({
       subjectId:   a.subjectId,
       subjectName: a.subjectName,
@@ -924,6 +936,9 @@ export const cloneSubjects = async (req, res, next) => {
     await cls.save(getSessionOptions(session));
 
     await commitSafeTransaction(session);
+    if (!cls.isMaster) {
+      await syncClassSubjectMappings(cls._id, beforeSubjects, cls.subjectAssignments);
+    }
     invalidateEntityCache('class', id, cls.departmentId?.toString());
 
     logger.info('subjects_cloned', {
@@ -1452,6 +1467,14 @@ export const propagateCohortSubjects = async (req, res, next) => {
     let updatedCount = 0;
 
     for (const section of targetSections) {
+      const beforeSubjects = (section.subjectAssignments || []).map((sa) => ({
+        subjectId: sa.subjectId,
+        subjectName: sa.subjectName,
+        subjectCode: sa.subjectCode,
+        isElective: sa.isElective,
+        facultyId: sa.facultyId,
+        facultyName: sa.facultyName,
+      }));
       const existingFacultyMap = new Map();
       for (const sa of (section.subjectAssignments || [])) {
         const key = (sa.subjectCode || sa.subjectId?.toString() || '').trim().toUpperCase();
@@ -1479,6 +1502,7 @@ export const propagateCohortSubjects = async (req, res, next) => {
 
       section.subjectAssignments = mergedAssignments;
       await section.save();
+      await syncClassSubjectMappings(section._id, beforeSubjects, section.subjectAssignments);
       invalidateEntityCache('class', section._id, sourceClass.departmentId);
       updatedCount++;
     }
@@ -1607,6 +1631,14 @@ export const syncMasterCurriculum = async (req, res, next) => {
 
     let updatedCount = 0;
     for (const section of targetSections) {
+      const beforeSubjects = (section.subjectAssignments || []).map((sa) => ({
+        subjectId: sa.subjectId,
+        subjectName: sa.subjectName,
+        subjectCode: sa.subjectCode,
+        isElective: sa.isElective,
+        facultyId: sa.facultyId,
+        facultyName: sa.facultyName,
+      }));
       const existingFacultyMap = new Map();
       for (const sa of (section.subjectAssignments || [])) {
         const key = (sa.subjectCode || sa.subjectId?.toString() || '').trim().toUpperCase();
@@ -1634,6 +1666,7 @@ export const syncMasterCurriculum = async (req, res, next) => {
 
       section.subjectAssignments = mergedAssignments;
       await section.save();
+      await syncClassSubjectMappings(section._id, beforeSubjects, section.subjectAssignments);
       invalidateEntityCache('class', section._id, departmentId);
       updatedCount++;
     }

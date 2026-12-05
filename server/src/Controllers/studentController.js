@@ -21,6 +21,7 @@ import {
   bulkSyncMentorUpdate,
   bulkSyncStudentDeactivation,
   syncClassChange,
+  syncMissingStudentBatchEnrollments,
   generateStudentSnapshotData,
   resolveStudentAcademicYear,
 } from '../utils/batchSync.js';
@@ -720,6 +721,7 @@ export const activateStudent = async (req, res, next) => {
 
     await commitSafeTransaction(session);
 
+    await syncMissingStudentBatchEnrollments([student._id]);
     invalidateEntityCache('student', student._id);
 
     logger.info('student_activated', {
@@ -759,6 +761,8 @@ export const bulkActivateStudents = async (req, res, next) => {
     const result = await Student.updateMany(query, { isActive: true }, getSessionOptions(session));
 
     await commitSafeTransaction(session);
+
+    await syncMissingStudentBatchEnrollments(ids);
 
     // Invalidate caches
     ids.forEach(id => invalidateEntityCache('student', id));
@@ -802,9 +806,9 @@ export const bulkDeactivateStudents = async (req, res, next) => {
 
     const result = await Student.updateMany(query, { isActive: false }, getSessionOptions(session));
 
-    await bulkSyncStudentDeactivation(studentIds);
-
     await commitSafeTransaction(session);
+
+    await bulkSyncStudentDeactivation(studentIds);
 
     logger.info('students_bulk_deactivated', {
       timestamp: new Date().toISOString(),

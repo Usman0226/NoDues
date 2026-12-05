@@ -1,6 +1,9 @@
 import mongoose from 'mongoose';
+import dotenv from 'dotenv'
 
-const uri = 'mongodb+srv://projectsclgmits_db_user:sHx7HKaoq7nqnE5K@cluster0.lgbf0fe.mongodb.net/test?appName=Cluster0';
+dotenv.config()
+
+const uri = process.env.MONGO_URI;
 
 async function verifyIndexImpact() {
   console.log('Connecting to Atlas...');

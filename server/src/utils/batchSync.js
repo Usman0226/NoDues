@@ -17,6 +17,8 @@ import NodueApproval from '../models/NodueApproval.js';
 import Class from '../models/Class.js';
 import Student from '../models/Student.js';
 import Faculty from '../models/Faculty.js';
+import '../models/Department.js'; // Ensure Department schema is registered for standalone scripts
+import Subject from '../models/Subject.js';
 import CoCurricularType from '../models/CoCurricularType.js';
 import logger from './logger.js';
 import { invalidateEntityCache } from './cacheHooks.js';
@@ -255,62 +257,261 @@ export const bulkSyncSubjectRemoval = async (classId, subjectIds) => {
   }
 };
 
+const invalidateSubjectBatchCaches = ({
+  classId,
+  departmentId = null,
+  batchId = null,
+  facultyIds = [],
+  studentIds = [],
+}) => {
+  if (classId) {
+    invalidateEntityCache('class', classId.toString(), departmentId);
+  }
+  if (batchId) {
+    invalidateEntityCache('batch', batchId.toString(), departmentId);
+  }
+  for (const fid of new Set(facultyIds.filter(Boolean).map((id) => id.toString()))) {
+    invalidateEntityCache('faculty', fid, departmentId);
+  }
+  for (const sid of new Set(studentIds.filter(Boolean).map((id) => id.toString()))) {
+    invalidateEntityCache('student', sid);
+  }
+};
+
 // ── syncSubjectUpdate ─────────────────────────────────────────────────────────
-export const syncSubjectUpdate = async (classId, subjectId, facultyData) => {
-  let succeeded = false;
-  const session = await mongoose.startSession();
-  try {
-    await startSafeTransaction(session);
+export const syncSubjectUpdate = async (classId, subjectId, facultyData = {}) => {
+  if (!classId || !subjectId) return;
 
-    const activeBatch = await NodueBatch.findOne({ classId, status: 'active' }).session(session).lean();
-    if (!activeBatch) {
-      await commitSafeTransaction(session);
-      return;
+  const { facultyId = null, facultyName = null, subjectCode } = facultyData;
+  let effectiveSubjectName = facultyData.subjectName || null;
+  let effectiveSubjectCode = subjectCode || null;
+  let isElective = facultyData.isElective;
+
+  if (isElective === undefined || !effectiveSubjectName || !effectiveSubjectCode) {
+    const [clsDoc, subjectDoc] = await Promise.all([
+      Class.findById(classId).select('subjectAssignments').lean(),
+      Subject.findById(subjectId).select('name code isElective').lean(),
+    ]);
+    const assigned = clsDoc?.subjectAssignments?.find(
+      (a) => a.subjectId?.toString() === subjectId.toString()
+    );
+    effectiveSubjectName = effectiveSubjectName || assigned?.subjectName || subjectDoc?.name || 'Subject';
+    effectiveSubjectCode = effectiveSubjectCode || assigned?.subjectCode || subjectDoc?.code || null;
+    if (isElective === undefined) {
+      isElective = Boolean(assigned?.isElective ?? subjectDoc?.isElective);
     }
-
-    const { facultyId, facultyName, subjectCode } = facultyData;
-
-    // 1. Bulk Update Requests: Update faculty details in snapshot
-    await NodueRequest.updateMany(
-      { batchId: activeBatch._id, [`facultySnapshot.${subjectId}`]: { $exists: true } },
-      { 
-        $set: { 
-          [`facultySnapshot.${subjectId}.facultyId`]: facultyId,
-          [`facultySnapshot.${subjectId}.facultyName`]: facultyName,
-          [`facultySnapshot.${subjectId}.subjectCode`]: subjectCode 
-        } 
-      },
-      getSessionOptions(session)
-    );
-
-    // 2. Bulk Update Approvals
-    await NodueApproval.updateMany(
-      { batchId: activeBatch._id, subjectId, approvalType: 'subject' },
-      { facultyId, facultyName, action: 'pending', actionedAt: null, dueType: null, remarks: null },
-      getSessionOptions(session)
-    );
-
-    // 3. Bulk Recalculate Status (since resetting to pending might change request status)
-    const affectedRequests = await NodueRequest.find({ batchId: activeBatch._id }).session(session).select('_id').lean();
-    await bulkRecalcRequestStatus(affectedRequests.map(r => r._id), session);
-
-    await commitSafeTransaction(session);
-    succeeded = true;
-
-    logger.audit('SYNC_SUBJECT_UPDATED', {
-      batchId: activeBatch._id.toString(),
-      subjectId: subjectId.toString(),
-      newFacultyId: facultyId?.toString(),
-    });
-  } catch (err) {
-    await abortSafeTransaction(session);
-    logger.error('sync_subject_update_failed', { classId, subjectId, error: err.message });
-  } finally {
-    session.endSession();
   }
 
-  if (succeeded) {
-    invalidateEntityCache('class', classId);
+  // Elective approvals belong only to students who selected the elective, never class-wide.
+  if (isElective) return;
+
+  // Clearing faculty removes orphaned class-wide approvals so students aren't blocked on null faculty.
+  if (!facultyId) {
+    await syncSubjectRemoval(classId, subjectId);
+    return;
+  }
+
+  let succeeded = false;
+  let cachePayload = null;
+
+  try {
+    await runWithWriteConflictRetry(async () => {
+      const session = await mongoose.startSession();
+      try {
+        await startSafeTransaction(session);
+        const opt = getSessionOptions(session);
+
+        const activeBatch = await NodueBatch.findOne({ classId, status: 'active' }).session(session).lean();
+        if (!activeBatch) {
+          await commitSafeTransaction(session);
+          return;
+        }
+
+        const affectedRequests = await NodueRequest.find({ batchId: activeBatch._id })
+          .session(session)
+          .select('_id studentId studentSnapshot facultySnapshot')
+          .lean();
+
+        if (affectedRequests.length === 0) {
+          await commitSafeTransaction(session);
+          return;
+        }
+
+        const existingApprovals = await NodueApproval.find({
+          batchId: activeBatch._id,
+          subjectId,
+          approvalType: 'subject',
+        })
+          .session(session)
+          .select('_id requestId facultyId facultyName subjectName')
+          .lean();
+
+        const targetFacultyStr = facultyId.toString();
+        const existingByReqId = new Map();
+        const changedApprovalIds = [];
+        const metadataOnlyApprovalIds = [];
+        const touchedFacultyIds = [facultyId];
+
+        for (const app of existingApprovals) {
+          const reqIdStr = app.requestId.toString();
+          existingByReqId.set(reqIdStr, app);
+          if (app.facultyId?.toString() !== targetFacultyStr) {
+            changedApprovalIds.push(app._id);
+            if (app.facultyId) touchedFacultyIds.push(app.facultyId);
+          } else if (
+            app.facultyName !== facultyName ||
+            app.subjectName !== effectiveSubjectName
+          ) {
+            metadataOnlyApprovalIds.push(app._id);
+          }
+        }
+
+        const missingApprovalOps = [];
+        const snapshotEntry = {
+          facultyId,
+          facultyName,
+          subjectId,
+          subjectName: effectiveSubjectName,
+          subjectCode: effectiveSubjectCode,
+          roleTag: 'faculty',
+          approvalType: 'subject',
+        };
+
+        const snapshotBulkOps = [];
+        const sidKey = subjectId.toString();
+
+        for (const req of affectedRequests) {
+          const reqIdStr = req._id.toString();
+          if (!existingByReqId.has(reqIdStr)) {
+            missingApprovalOps.push({
+              updateOne: {
+                filter: {
+                  requestId: req._id,
+                  subjectId,
+                  approvalType: 'subject',
+                },
+                update: {
+                  $setOnInsert: {
+                    requestId: req._id,
+                    batchId: activeBatch._id,
+                    studentId: req.studentId,
+                    studentRollNo: req.studentSnapshot?.rollNo,
+                    studentName: req.studentSnapshot?.name,
+                    facultyId,
+                    facultyName,
+                    subjectId,
+                    subjectName: effectiveSubjectName,
+                    approvalType: 'subject',
+                    roleTag: 'faculty',
+                    action: 'pending',
+                  },
+                },
+                upsert: true,
+              },
+            });
+          }
+
+          const existingSnap = Array.isArray(req.facultySnapshot)
+            ? req.facultySnapshot.find((f) => f.subjectId?.toString() === sidKey)
+            : req.facultySnapshot?.[sidKey];
+
+          const snapUnchanged =
+            existingSnap &&
+            existingSnap.facultyId?.toString() === targetFacultyStr &&
+            existingSnap.facultyName === facultyName &&
+            existingSnap.subjectName === effectiveSubjectName &&
+            existingSnap.subjectCode === effectiveSubjectCode;
+
+          if (!snapUnchanged) {
+            snapshotBulkOps.push({
+              updateOne: {
+                filter: { _id: req._id },
+                update: { $set: { [`facultySnapshot.${sidKey}`]: snapshotEntry } },
+              },
+            });
+          }
+        }
+
+        const hasMutations =
+          snapshotBulkOps.length > 0 ||
+          changedApprovalIds.length > 0 ||
+          metadataOnlyApprovalIds.length > 0 ||
+          missingApprovalOps.length > 0;
+
+        if (!hasMutations) {
+          await commitSafeTransaction(session);
+          return;
+        }
+
+        if (snapshotBulkOps.length > 0) {
+          await NodueRequest.bulkWrite(snapshotBulkOps, { ordered: false, ...opt });
+        }
+
+        if (changedApprovalIds.length > 0) {
+          await NodueApproval.updateMany(
+            { _id: { $in: changedApprovalIds } },
+            {
+              facultyId,
+              facultyName,
+              subjectName: effectiveSubjectName,
+              action: 'pending',
+              actionedAt: null,
+              dueType: null,
+              remarks: null,
+            },
+            opt
+          );
+        }
+
+        if (metadataOnlyApprovalIds.length > 0) {
+          await NodueApproval.updateMany(
+            { _id: { $in: metadataOnlyApprovalIds } },
+            { facultyName, subjectName: effectiveSubjectName },
+            opt
+          );
+        }
+
+        if (missingApprovalOps.length > 0) {
+          await NodueApproval.bulkWrite(missingApprovalOps, { ordered: false, ...opt });
+        }
+
+        if (changedApprovalIds.length > 0 || missingApprovalOps.length > 0) {
+          await bulkRecalcRequestStatus(
+            affectedRequests.map((r) => r._id),
+            session
+          );
+        }
+
+        await commitSafeTransaction(session);
+        succeeded = true;
+        cachePayload = {
+          classId,
+          departmentId: activeBatch.departmentId?.toString() || null,
+          batchId: activeBatch._id.toString(),
+          facultyIds: touchedFacultyIds,
+          studentIds: affectedRequests.map((r) => r.studentId),
+        };
+
+        logger.audit('SYNC_SUBJECT_UPDATED', {
+          batchId: activeBatch._id.toString(),
+          subjectId: sidKey,
+          newFacultyId: targetFacultyStr,
+          approvalsInserted: missingApprovalOps.length,
+          approvalsReassigned: changedApprovalIds.length,
+        });
+      } catch (err) {
+        await abortSafeTransaction(session);
+        throw err;
+      } finally {
+        session.endSession();
+      }
+    });
+  } catch (err) {
+    logger.error('sync_subject_update_failed', { classId, subjectId, error: err.message });
+  }
+
+  if (succeeded && cachePayload) {
+    invalidateSubjectBatchCaches(cachePayload);
   }
 };
 
@@ -708,8 +909,13 @@ export const syncStudentDeactivation = async (studentId) => {
       .map(r => r._id);
 
     if (activeRequestIds.length > 0) {
-      await NodueApproval.deleteMany({ requestId: { $in: activeRequestIds } }, { session });
-      await NodueRequest.deleteMany({ _id: { $in: activeRequestIds } }, { session });
+      const opt = getSessionOptions(session);
+      await NodueApproval.deleteMany({ requestId: { $in: activeRequestIds } }, opt);
+      await NodueRequest.deleteMany({ _id: { $in: activeRequestIds } }, opt);
+      for (const b of activeBatches) {
+        const remainingCount = await NodueRequest.countDocuments({ batchId: b._id }).session(session);
+        await NodueBatch.findByIdAndUpdate(b._id, { totalStudents: remainingCount }, opt);
+      }
     }
 
     await commitSafeTransaction(session);
@@ -852,8 +1058,20 @@ export const bulkSyncStudentDeactivation = async (studentIds) => {
     });
 
     if (requestIds.length > 0) {
-      await NodueApproval.deleteMany({ requestId: { $in: requestIds } }, { session });
-      await NodueRequest.deleteMany({ _id: { $in: requestIds } }, { session });
+      const opt = getSessionOptions(session);
+      const activeReqBatchIds = [
+        ...new Set(
+          requests
+            .filter((r) => r.batchId?.status === 'active')
+            .map((r) => r.batchId._id.toString())
+        ),
+      ];
+      await NodueApproval.deleteMany({ requestId: { $in: requestIds } }, opt);
+      await NodueRequest.deleteMany({ _id: { $in: requestIds } }, opt);
+      for (const bid of activeReqBatchIds) {
+        const remainingCount = await NodueRequest.countDocuments({ batchId: bid }).session(session);
+        await NodueBatch.findByIdAndUpdate(bid, { totalStudents: remainingCount }, opt);
+      }
     }
 
     await commitSafeTransaction(session);
@@ -980,14 +1198,18 @@ export const syncClassChange = async (studentId, oldClassId, newClassId) => {
   try {
     await startSafeTransaction(session);
 
+    const opt = getSessionOptions(session);
+
     // 1. Deactivate old request and its approvals ONLY if it belongs to an ACTIVE in-flight batch.
     // Immutable academic history: Completed/closed clearance requests from previous semesters are permanent records and must NEVER be deleted.
     const oldRequest = await NodueRequest.findOne({ studentId }).sort({ createdAt: -1 }).session(session);
     if (oldRequest) {
       const oldBatch = await NodueBatch.findById(oldRequest.batchId).session(session).lean();
       if (oldBatch && oldBatch.status === 'active') {
-        await NodueApproval.deleteMany({ requestId: oldRequest._id }, { session });
-        await NodueRequest.deleteOne({ _id: oldRequest._id }, { session });
+        await NodueApproval.deleteMany({ requestId: oldRequest._id }, opt);
+        await NodueRequest.deleteOne({ _id: oldRequest._id }, opt);
+        const remainingOld = await NodueRequest.countDocuments({ batchId: oldBatch._id }).session(session);
+        await NodueBatch.findByIdAndUpdate(oldBatch._id, { totalStudents: remainingOld }, opt);
       }
     }
 
@@ -996,6 +1218,7 @@ export const syncClassChange = async (studentId, oldClassId, newClassId) => {
       .session(session).lean();
     if (!activeBatch) {
       await commitSafeTransaction(session);
+      succeeded = true;
       return;
     }
 
@@ -1003,6 +1226,17 @@ export const syncClassChange = async (studentId, oldClassId, newClassId) => {
     const student = await Student.findOne({ _id: studentId, isActive: true }).session(session).lean();
     if (!student) {
       await commitSafeTransaction(session);
+      succeeded = true;
+      return;
+    }
+
+    const existingInNewBatch = await NodueRequest.findOne({
+      batchId: activeBatch._id,
+      studentId,
+    }).session(session).lean();
+    if (existingInNewBatch) {
+      await commitSafeTransaction(session);
+      succeeded = true;
       return;
     }
 
@@ -1058,29 +1292,34 @@ export const syncClassChange = async (studentId, oldClassId, newClassId) => {
       },
       facultySnapshot: snapshot,
       status: 'pending',
-    }], { session });
+    }], opt);
 
-    const approvals = Object.values(snapshot).map(f => ({
-      requestId,
-      batchId: activeBatch._id,
-      studentId,
-      studentRollNo: student.rollNo,
-      studentName: student.name,
-      facultyId: f.facultyId,
-      subjectId: f.subjectId ?? null,
-      subjectName: f.subjectName ?? null,
-      itemTypeId: f.itemTypeId ?? null,
-      itemTypeName: f.itemTypeName ?? null,
-      itemCode: f.itemCode ?? null,
-      isOptional: f.isOptional ?? false,
-      approvalType: f.approvalType,
-      roleTag: f.roleTag,
-      action: f.approvalType === 'coCurricular' ? 'not_submitted' : 'pending',
-    }));
+    const approvals = Object.values(snapshot)
+      .filter((f) => Boolean(f.facultyId))
+      .map((f) => ({
+        requestId,
+        batchId: activeBatch._id,
+        studentId,
+        studentRollNo: student.rollNo,
+        studentName: student.name,
+        facultyId: f.facultyId,
+        subjectId: f.subjectId ?? null,
+        subjectName: f.subjectName ?? null,
+        itemTypeId: f.itemTypeId ?? null,
+        itemTypeName: f.itemTypeName ?? null,
+        itemCode: f.itemCode ?? null,
+        isOptional: f.isOptional ?? false,
+        approvalType: f.approvalType,
+        roleTag: f.roleTag,
+        action: f.approvalType === 'coCurricular' ? 'not_submitted' : 'pending',
+      }));
 
     if (approvals.length > 0) {
-      await NodueApproval.insertMany(approvals, { session });
+      await NodueApproval.insertMany(approvals, { ordered: false, ...opt });
     }
+
+    const updatedTotal = await NodueRequest.countDocuments({ batchId: activeBatch._id }).session(session);
+    await NodueBatch.findByIdAndUpdate(activeBatch._id, { totalStudents: updatedTotal }, opt);
 
     await commitSafeTransaction(session);
     succeeded = true;
@@ -1101,72 +1340,62 @@ export const syncClassChange = async (studentId, oldClassId, newClassId) => {
 
 // ── syncSubjectAddition ───────────────────────────────────────────────────────
 export const syncSubjectAddition = async (classId, subjectData) => {
-  let succeeded = false;
-  const session = await mongoose.startSession();
-  try {
-    await startSafeTransaction(session);
+  if (!classId || !subjectData?.subjectId || !subjectData?.facultyId || subjectData?.isElective) {
+    return;
+  }
+  await syncSubjectUpdate(classId, subjectData.subjectId, subjectData);
+};
 
-    const activeBatch = await NodueBatch.findOne({ classId, status: 'active' }).session(session).lean();
-    if (!activeBatch) {
-      await commitSafeTransaction(session);
-      return;
+// ── syncClassSubjectMappings ──────────────────────────────────────────────────
+/**
+ * Reconciles bulk subject assignment changes (Master Curriculum Sync, Cohort
+ * Propagation, Clone Subjects, Timetable Commit) against an active batch.
+ */
+export const syncClassSubjectMappings = async (classId, beforeSubjects = [], afterSubjects = []) => {
+  if (!classId) return;
+
+  const hasActiveBatch = await NodueBatch.exists({ classId, status: 'active' });
+  if (!hasActiveBatch) return;
+
+  const afterBySubId = new Map();
+  for (const s of afterSubjects || []) {
+    if (s?.subjectId) {
+      afterBySubId.set(s.subjectId.toString(), s);
     }
-
-    const { subjectId, subjectName, subjectCode, facultyId, facultyName } = subjectData;
-
-    // 1. Bulk Update Requests: Add to facultySnapshot
-    const snapshotEntry = {
-      facultyId, facultyName, subjectId, subjectName, subjectCode,
-      roleTag: 'faculty', approvalType: 'subject',
-    };
-
-    await NodueRequest.updateMany(
-      { batchId: activeBatch._id },
-      { $set: { [`facultySnapshot.${subjectId}`]: snapshotEntry } },
-      getSessionOptions(session)
-    );
-
-    // 2. Fetch all requests to prepare approvals and status recalculation
-    const affectedRequests = await NodueRequest.find({ batchId: activeBatch._id })
-      .session(session).select('_id studentId studentSnapshot').lean();
-
-    // 3. Bulk Create Approval Records
-    const bulkApprovals = affectedRequests.map(req => ({
-      requestId: req._id,
-      batchId: activeBatch._id,
-      studentId: req.studentId,
-      studentRollNo: req.studentSnapshot?.rollNo,
-      studentName: req.studentSnapshot?.name,
-      facultyId, subjectId, subjectName,
-      approvalType: 'subject',
-      roleTag: 'faculty',
-      action: 'pending',
-    }));
-
-    if (bulkApprovals.length > 0) {
-      await NodueApproval.insertMany(bulkApprovals, { session });
-    }
-
-    // 4. Bulk Recalculate Status (new mandatory subject added)
-    await bulkRecalcRequestStatus(affectedRequests.map(r => r._id), session);
-
-    await commitSafeTransaction(session);
-    succeeded = true;
-
-    logger.audit('SYNC_SUBJECT_ADDED', {
-      batchId: activeBatch._id.toString(),
-      subjectId: subjectId.toString(),
-      approvalsCreated: bulkApprovals.length,
-    });
-  } catch (err) {
-    await abortSafeTransaction(session);
-    logger.error('sync_subject_addition_failed', { classId, error: err.message });
-  } finally {
-    session.endSession();
   }
 
-  if (succeeded) {
-    invalidateEntityCache('class', classId);
+  const beforeBySubId = new Map();
+  const removedSubjectIds = [];
+  for (const b of beforeSubjects || []) {
+    if (!b?.subjectId) continue;
+    const sid = b.subjectId.toString();
+    beforeBySubId.set(sid, b);
+    if (!b.isElective && !afterBySubId.has(sid)) {
+      removedSubjectIds.push(b.subjectId);
+    }
+  }
+
+  if (removedSubjectIds.length > 0) {
+    await bulkSyncSubjectRemoval(classId, removedSubjectIds);
+  }
+
+  for (const s of afterSubjects || []) {
+    if (!s?.subjectId || s.isElective) continue;
+    const prev = beforeBySubId.get(s.subjectId.toString());
+    if (s.facultyId) {
+      await syncSubjectUpdate(classId, s.subjectId, {
+        subjectName: s.subjectName,
+        subjectCode: s.subjectCode,
+        facultyId: s.facultyId,
+        facultyName: s.facultyName,
+        isElective: s.isElective,
+      });
+    } else if (prev?.facultyId) {
+      await syncSubjectUpdate(classId, s.subjectId, {
+        facultyId: null,
+        isElective: s.isElective,
+      });
+    }
   }
 };
 
@@ -1768,16 +1997,16 @@ export const syncAllActiveBatches = async () => {
     logger.info('sync_all_active_batches_started', { count: activeBatches.length });
 
     for (const batch of activeBatches) {
-      const cls = await Class.findById(batch.classId).lean();
+      const cls = await Class.findById(batch.classId).populate('departmentId', 'name').lean();
       if (!cls) continue;
 
       const students = await Student.find({ classId: batch.classId, isActive: true }).lean();
       if (students.length === 0) continue;
 
       const [hodAccount, ctInfo, coCurricularItems, mentors] = await Promise.all([
-        Faculty.findOne({ departmentId: cls.departmentId, roleTags: 'hod' }).lean(),
+        Faculty.findOne({ departmentId: cls.departmentId?._id || cls.departmentId, roleTags: 'hod' }).lean(),
         cls.classTeacherId ? Faculty.findById(cls.classTeacherId).select('name').lean() : null,
-        CoCurricularType.find({ departmentId: cls.departmentId, isActive: true }).populate('coordinatorId', 'name').lean(),
+        CoCurricularType.find({ departmentId: cls.departmentId?._id || cls.departmentId, isActive: true }).populate('coordinatorId', 'name').lean(),
         Faculty.find({ _id: { $in: students.map(s => s.mentorId).filter(Boolean) } }).select('name').lean()
       ]);
 
@@ -1841,6 +2070,7 @@ export const syncAllActiveBatches = async () => {
 
         // Prepare missing approvals
         for (const f of Object.values(freshSnapshot)) {
+          if (!f.facultyId) continue;
           const key = `${requestId}_${f.roleTag}_${f.itemTypeId ?? ''}_${f.subjectId ?? ''}`;
           if (!approvalLookup.has(key)) {
             newApprovals.push({
@@ -1868,10 +2098,15 @@ export const syncAllActiveBatches = async () => {
 
       // Execute batch operations
       if (requestBulkOps.length > 0) {
-        await NodueRequest.bulkWrite(requestBulkOps);
+        await NodueRequest.bulkWrite(requestBulkOps, { ordered: false });
       }
       if (newApprovals.length > 0) {
-        await NodueApproval.insertMany(newApprovals);
+        await NodueApproval.insertMany(newApprovals, { ordered: false });
+      }
+
+      const actualTotal = await NodueRequest.countDocuments({ batchId: batch._id });
+      if (batch.totalStudents !== actualTotal) {
+        await NodueBatch.findByIdAndUpdate(batch._id, { totalStudents: actualTotal });
       }
 
       // Bulk recalculate statuses for all students in this batch
@@ -1888,5 +2123,241 @@ export const syncAllActiveBatches = async () => {
     invalidateEntityCache('class', 'all');
   } catch (err) {
     logger.error('sync_all_active_batches_failed', { error: err.message, stack: err.stack });
+  }
+};
+
+/**
+ * Enrolls any active students in the given list (or class) who are missing
+ * a NodueRequest for their class's currently active NodueBatch.
+ * Safe & idempotent — leaves existing requests/approvals untouched.
+ */
+export const syncMissingStudentBatchEnrollments = async (studentIds = []) => {
+  if (!Array.isArray(studentIds) || studentIds.length === 0) return;
+
+  let succeeded = false;
+  const touchedClasses = new Map();
+  const touchedBatches = new Map();
+  const touchedStudentIds = [];
+
+  try {
+    await runWithWriteConflictRetry(async () => {
+      const session = await mongoose.startSession();
+      try {
+        await startSafeTransaction(session);
+        const opt = getSessionOptions(session);
+
+        const students = await Student.find({
+          _id: { $in: studentIds },
+          isActive: true,
+        })
+          .session(session)
+          .select('_id rollNo name classId departmentId mentorId electiveSubjects yearOfStudy semester currentSemester semesterOverride')
+          .lean();
+
+        if (!students.length) {
+          await commitSafeTransaction(session);
+          return;
+        }
+
+        const classIds = [...new Set(students.map((s) => s.classId?.toString()).filter(Boolean))];
+        if (!classIds.length) {
+          await commitSafeTransaction(session);
+          return;
+        }
+
+        const activeBatches = await NodueBatch.find({
+          classId: { $in: classIds },
+          status: 'active',
+        })
+          .session(session)
+          .lean();
+
+        if (!activeBatches.length) {
+          await commitSafeTransaction(session);
+          return;
+        }
+
+        const batchByClassId = new Map(activeBatches.map((b) => [b.classId.toString(), b]));
+        const batchIds = activeBatches.map((b) => b._id);
+
+        const [classes, existingRequests] = await Promise.all([
+          Class.find({ _id: { $in: activeBatches.map((b) => b.classId) } })
+            .populate('departmentId', 'name')
+            .session(session)
+            .lean(),
+          NodueRequest.find({
+            batchId: { $in: batchIds },
+            studentId: { $in: students.map((s) => s._id) },
+          })
+            .session(session)
+            .select('batchId studentId')
+            .lean(),
+        ]);
+
+        const classMap = new Map(classes.map((c) => [c._id.toString(), c]));
+        const existingPairSet = new Set(
+          existingRequests.map((r) => `${r.batchId.toString()}::${r.studentId.toString()}`)
+        );
+
+        const missingStudents = students.filter((s) => {
+          const batch = batchByClassId.get(s.classId?.toString());
+          return batch && !existingPairSet.has(`${batch._id.toString()}::${s._id.toString()}`);
+        });
+
+        if (!missingStudents.length) {
+          await commitSafeTransaction(session);
+          return;
+        }
+
+        const deptIds = [...new Set(classes.map((c) => (c.departmentId?._id || c.departmentId)?.toString()).filter(Boolean))];
+        const mentorIds = [...new Set(missingStudents.map((s) => s.mentorId?.toString()).filter(Boolean))];
+        const ctIds = [...new Set(classes.map((c) => c.classTeacherId?.toString()).filter(Boolean))];
+
+        const [faculties, ccItems] = await Promise.all([
+          Faculty.find({ _id: { $in: [...mentorIds, ...ctIds] } })
+            .session(session)
+            .select('name')
+            .lean(),
+          CoCurricularType.find({ departmentId: { $in: deptIds }, isActive: true })
+            .populate('coordinatorId', 'name')
+            .session(session)
+            .lean(),
+        ]);
+
+        const facultyNameMap = new Map(faculties.map((f) => [f._id.toString(), f.name]));
+        const ccByDept = new Map();
+        for (const item of ccItems) {
+          const dKey = item.departmentId?.toString();
+          if (!dKey) continue;
+          if (!ccByDept.has(dKey)) ccByDept.set(dKey, []);
+          ccByDept.get(dKey).push(item);
+        }
+
+        const requestOps = [];
+        const approvalOps = [];
+        const studentYearFixes = [];
+
+        for (const student of missingStudents) {
+          const cls = classMap.get(student.classId.toString());
+          const batch = batchByClassId.get(student.classId.toString());
+          if (!cls || !batch) continue;
+
+          const deptIdStr = (cls.departmentId?._id || cls.departmentId)?.toString();
+          const ctInfo = cls.classTeacherId
+            ? { _id: cls.classTeacherId, name: facultyNameMap.get(cls.classTeacherId.toString()) || null }
+            : null;
+          const snapshot = generateStudentSnapshotData(student, cls, {
+            ctInfo,
+            mentorMap: facultyNameMap,
+            coCurricularItems: ccByDept.get(deptIdStr) || [],
+          });
+
+          const resolvedYear = resolveStudentAcademicYear(null, cls);
+          if (!student.yearOfStudy || student.semester !== cls.semester) {
+            studentYearFixes.push({
+              updateOne: {
+                filter: { _id: student._id },
+                update: {
+                  $set: {
+                    yearOfStudy: resolvedYear,
+                    semester: cls.semester,
+                    currentSemester: cls.semester,
+                  },
+                },
+              },
+            });
+          }
+
+          const requestId = new mongoose.Types.ObjectId();
+          requestOps.push({
+            insertOne: {
+              document: {
+                _id: requestId,
+                batchId: batch._id,
+                studentId: student._id,
+                studentSnapshot: {
+                  rollNo: student.rollNo,
+                  name: student.name,
+                  departmentName: cls.departmentId?.name ?? null,
+                },
+                facultySnapshot: snapshot,
+                status: 'pending',
+              },
+            },
+          });
+
+          for (const f of Object.values(snapshot)) {
+            if (!f.facultyId) continue;
+            approvalOps.push({
+              insertOne: {
+                document: {
+                  requestId,
+                  batchId: batch._id,
+                  studentId: student._id,
+                  studentRollNo: student.rollNo,
+                  studentName: student.name,
+                  facultyId: f.facultyId,
+                  subjectId: f.subjectId ?? null,
+                  subjectName: f.subjectName ?? null,
+                  itemTypeId: f.itemTypeId ?? null,
+                  itemTypeName: f.itemTypeName ?? null,
+                  itemCode: f.itemCode ?? null,
+                  isOptional: f.isOptional ?? false,
+                  approvalType: f.approvalType,
+                  roleTag: f.roleTag,
+                  action: f.approvalType === 'coCurricular' ? 'not_submitted' : 'pending',
+                },
+              },
+            });
+          }
+
+          touchedStudentIds.push(student._id.toString());
+          touchedClasses.set(cls._id.toString(), deptIdStr);
+          touchedBatches.set(batch._id.toString(), deptIdStr);
+        }
+
+        if (studentYearFixes.length > 0) {
+          await Student.bulkWrite(studentYearFixes, { ordered: false, ...opt });
+        }
+        if (requestOps.length > 0) {
+          await NodueRequest.bulkWrite(requestOps, { ordered: false, ...opt });
+        }
+        if (approvalOps.length > 0) {
+          await NodueApproval.bulkWrite(approvalOps, { ordered: false, ...opt });
+        }
+
+        for (const bid of touchedBatches.keys()) {
+          const total = await NodueRequest.countDocuments({ batchId: bid }).session(session);
+          await NodueBatch.findByIdAndUpdate(bid, { totalStudents: total }, opt);
+        }
+
+        await commitSafeTransaction(session);
+        succeeded = true;
+
+        logger.audit('SYNC_MISSING_STUDENT_ENROLLMENTS', {
+          enrolledCount: requestOps.length,
+          batchesUpdated: [...touchedBatches.keys()],
+        });
+      } catch (err) {
+        await abortSafeTransaction(session);
+        throw err;
+      } finally {
+        session.endSession();
+      }
+    });
+  } catch (err) {
+    logger.error('sync_missing_student_enrollments_failed', { error: err.message });
+  }
+
+  if (succeeded) {
+    for (const sid of touchedStudentIds) {
+      invalidateEntityCache('student', sid);
+    }
+    for (const [cid, did] of touchedClasses.entries()) {
+      invalidateEntityCache('class', cid, did);
+    }
+    for (const [bid, did] of touchedBatches.entries()) {
+      invalidateEntityCache('batch', bid, did);
+    }
   }
 };

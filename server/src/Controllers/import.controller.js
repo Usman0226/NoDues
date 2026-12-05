@@ -32,7 +32,7 @@ import crypto from 'crypto';
 import { invalidateEntityCache } from '../utils/cacheHooks.js';
 import Task from '../models/Task.js';
 import { startSafeTransaction, commitSafeTransaction, abortSafeTransaction } from '../utils/safeTransaction.js';
-import { bulkSyncMentorUpdate, resolveStudentAcademicYear } from '../utils/batchSync.js';
+import { bulkSyncMentorUpdate, resolveStudentAcademicYear, syncClassChange, syncMissingStudentBatchEnrollments } from '../utils/batchSync.js';
 
 const validateEmail = (email) => /^\S+@\S+\.\S+$/.test(email);
 
@@ -440,6 +440,8 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
 
       const taskId = task[0]._id;
       const allProcessedIds = [];
+      const newlyEnrolledIds = [];
+      const transferredPairs = [];
       const oldClassesToPrune = new Map();
 
       // Collect all roll numbers across the batch to query existing in 1 round trip
@@ -499,11 +501,15 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
                 if (!oldClassesToPrune.has(oldCid)) oldClassesToPrune.set(oldCid, []);
                 oldClassesToPrune.get(oldCid).push(existing._id);
               }
+              transferredPairs.push({ studentId: existing._id.toString(), oldClassId: oldCid, newClassId: newCid });
             } else if (!existing.yearOfStudy || existing.semester !== cls.semester) {
               existing.semester = cls.semester;
               existing.currentSemester = cls.semester;
               existing.yearOfStudy = resolveStudentAcademicYear(null, cls);
               modified = true;
+              newlyEnrolledIds.push(existing._id.toString());
+            } else {
+              newlyEnrolledIds.push(existing._id.toString());
             }
 
             if (modified) {
@@ -534,12 +540,14 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
             const insertedIds = insertedDocs.map((doc) => doc._id);
             classTargetIds.push(...insertedIds);
             allProcessedIds.push(...insertedIds);
+            newlyEnrolledIds.push(...insertedIds.map((id) => id.toString()));
           } catch (insertErr) {
             if (insertErr.code === 11000 || insertErr.writeErrors?.length > 0) {
               const insertedIds = (insertErr.insertedDocs || []).map((d) => d._id);
               if (insertedIds.length > 0) {
                 classTargetIds.push(...insertedIds);
                 allProcessedIds.push(...insertedIds);
+                newlyEnrolledIds.push(...insertedIds.map((id) => id.toString()));
               }
             } else {
               throw insertErr;
@@ -580,6 +588,13 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
       );
 
       await commitSafeTransaction(session);
+
+      for (const pair of transferredPairs) {
+        await syncClassChange(pair.studentId, pair.oldClassId, pair.newClassId);
+      }
+      if (newlyEnrolledIds.length > 0) {
+        await syncMissingStudentBatchEnrollments(newlyEnrolledIds);
+      }
 
       invalidateEntityCache('student', 'all');
       for (const { cls } of targetClasses) {
@@ -664,6 +679,8 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
     const oldClassesToPrune = new Map();
     const classTargetIds = [];
     const allProcessedIds = [];
+    const newlyEnrolledIds = [];
+    const transferredPairs = [];
 
     const toInsert = [];
     for (const stud of singleStudents) {
@@ -702,11 +719,15 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
             if (!oldClassesToPrune.has(oldCid)) oldClassesToPrune.set(oldCid, []);
             oldClassesToPrune.get(oldCid).push(existing._id);
           }
+          transferredPairs.push({ studentId: existing._id.toString(), oldClassId: oldCid, newClassId: newCid });
         } else if (!existing.yearOfStudy || existing.semester !== targetClass.semester) {
           existing.semester = targetClass.semester;
           existing.currentSemester = targetClass.semester;
           existing.yearOfStudy = resolveStudentAcademicYear(null, targetClass);
           modified = true;
+          newlyEnrolledIds.push(existing._id.toString());
+        } else {
+          newlyEnrolledIds.push(existing._id.toString());
         }
 
         if (modified) {
@@ -736,11 +757,13 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
         const insertedIds = insertedDocs.map((d) => d._id);
         classTargetIds.push(...insertedIds);
         allProcessedIds.push(...insertedIds);
+        newlyEnrolledIds.push(...insertedIds.map((id) => id.toString()));
       } catch (insertErr) {
         if (insertErr.code === 11000 || insertErr.writeErrors?.length > 0) {
           const insertedIds = (insertErr.insertedDocs || []).map((d) => d._id);
           classTargetIds.push(...insertedIds);
           allProcessedIds.push(...insertedIds);
+          newlyEnrolledIds.push(...insertedIds.map((id) => id.toString()));
         } else {
           throw insertErr;
         }
@@ -772,6 +795,13 @@ export const commitStudents = asyncHandler(async (req, res, next) => {
     }, { session });
 
     await commitSafeTransaction(session);
+
+    for (const pair of transferredPairs) {
+      await syncClassChange(pair.studentId, pair.oldClassId, pair.newClassId);
+    }
+    if (newlyEnrolledIds.length > 0) {
+      await syncMissingStudentBatchEnrollments(newlyEnrolledIds);
+    }
 
     invalidateEntityCache('student', 'all');
     invalidateEntityCache('class', singleClassId.toString());

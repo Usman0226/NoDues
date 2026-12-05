@@ -15,6 +15,7 @@ import {
 import { PDFParse } from 'pdf-parse';
 import logger from '../utils/logger.js';
 import { invalidateEntityCache } from '../utils/cacheHooks.js';
+import { syncClassSubjectMappings } from '../utils/batchSync.js';
 import {
   findActiveMatchingClass,
   withClassLock,
@@ -610,6 +611,15 @@ export async function commitTimetable(req, res, next) {
       archivedAt: null,
     });
 
+    const beforeSubjects = (targetClass.subjectAssignments || []).map((a) => ({
+      subjectId: a.subjectId,
+      subjectName: a.subjectName,
+      subjectCode: a.subjectCode,
+      isElective: a.isElective,
+      facultyId: a.facultyId,
+      facultyName: a.facultyName,
+    }));
+
     // Also populate legacy subjectAssignments for backward compatibility (NC-5)
     targetClass.subjectAssignments = subjectsToCommit.map((s) => ({
       subjectId: s.subjectId,
@@ -633,6 +643,7 @@ export async function commitTimetable(req, res, next) {
     targetClass.wizardProgress.lastUpdated = new Date();
 
     await targetClass.save();
+    await syncClassSubjectMappings(targetClass._id, beforeSubjects, targetClass.subjectAssignments);
     if (targetClass.classTeacherId) {
       await targetClass.populate('classTeacherId', 'name email employeeId');
     }
@@ -968,6 +979,7 @@ async function executeBulkTimetableProvisioning({
     const auditDocs = [];
     const uploadIdsToCommit = [];
     const provisionedSections = [];
+    const existingSyncQueue = [];
 
     for (const sec of dedupedSections) {
       const deptKey = sec.departmentId?.toString();
@@ -1039,6 +1051,19 @@ async function executeBulkTimetableProvisioning({
 
       const semKey = String(sec.semester);
       if (matchedExisting) {
+        existingSyncQueue.push({
+          classId: matchedExisting._id,
+          isMaster: Boolean(matchedExisting.isMaster),
+          beforeSubjects: (matchedExisting.subjectAssignments || []).map((a) => ({
+            subjectId: a.subjectId,
+            subjectName: a.subjectName,
+            subjectCode: a.subjectCode,
+            isElective: a.isElective,
+            facultyId: a.facultyId,
+            facultyName: a.facultyName,
+          })),
+          afterSubjects: assignments,
+        });
         const updateSet = {
           name: sec.className,
           semester: sec.semester,
@@ -1310,6 +1335,12 @@ async function executeBulkTimetableProvisioning({
 
     if (secondaryWrites.length > 0) {
       await Promise.all(secondaryWrites);
+    }
+
+    for (const item of existingSyncQueue) {
+      if (!item.isMaster) {
+        await syncClassSubjectMappings(item.classId, item.beforeSubjects, item.afterSubjects);
+      }
     }
 
     // Explicitly invalidate class & list caches since bulkWrite/updateMany bypass Mongoose document hooks
