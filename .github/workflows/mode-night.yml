@@ -2,7 +2,10 @@ name: Switch to Render (Night Mode)
 
 on:
   schedule:
-    - cron: '30 12 * * *' # 6:00 PM IST daily
+    # GitHub Actions crons only accept UTC (GMT); 12:30 UTC = 06:00 PM IST (UTC+05:30).
+    # Note: GitHub's shared schedule queue can delay runs by hours. For exact 06:00 PM IST
+    # execution, trigger workflow_dispatch from an IST-aware scheduler (see docs/DEPLOYMENT_AZURE_RENDER.md).
+    - cron: '30 12 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -21,10 +24,28 @@ jobs:
       FRONTEND_DOMAIN: ${{ vars.FRONTEND_DOMAIN || 'nodues-arcclub.tech' }}
       RENDER_HOST: ${{ vars.RENDER_ORIGIN_HOST || 'nodues-jbzp.onrender.com' }}
     steps:
+      - name: Verify IST local time window for scheduled runs
+        id: guard
+        run: |
+          IST_STR=$(TZ='Asia/Kolkata' date '+%Y-%m-%d %H:%M:%S %Z')
+          IST_HHMM=$(TZ='Asia/Kolkata' date '+%H%M')
+          echo "Current local time: $IST_STR (HHMM=$IST_HHMM), event=${{ github.event_name }}"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            IST_NUM=$((10#$IST_HHMM))
+            if [ "$IST_NUM" -ge 830 ] && [ "$IST_NUM" -lt 1730 ]; then
+              echo "Skipping delayed scheduled Night Mode switch during Day window 08:30-17:30 IST ($IST_STR)."
+              echo "allow=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "allow=true" >> "$GITHUB_OUTPUT"
+
       - name: Checkout repository
+        if: steps.guard.outputs.allow == 'true'
         uses: actions/checkout@v4
 
       - name: Wake Render & verify DB health before cutover
+        if: steps.guard.outputs.allow == 'true'
         run: |
           TARGET="https://${RENDER_HOST}/api/health"
           echo "Waking Render origin $TARGET..."
@@ -44,6 +65,7 @@ jobs:
           exit 1
 
       - name: Update client/vercel.json to Render and push to main
+        if: steps.guard.outputs.allow == 'true'
         id: push_cutover
         run: |
           node scripts/update-vercel-destination.mjs "https://${RENDER_HOST}/api/:path*"
@@ -67,31 +89,34 @@ jobs:
           exit 1
 
       - name: Wait until live Vercel frontend serves from Render (zero-downtime gate)
-        if: steps.push_cutover.outputs.changed == 'true'
+        if: steps.guard.outputs.allow == 'true' && steps.push_cutover.outputs.changed == 'true'
         run: |
           echo "Waiting for Vercel to finish deploying Render rewrite on https://${FRONTEND_DOMAIN}/api/health..."
-          for i in $(seq 1 24); do
-            BODY=$(curl -fsS --max-time 10 "https://${FRONTEND_DOMAIN}/api/health" || true)
+          for i in $(seq 1 36); do
+            BODY=$(curl -fsSL --max-time 10 -H "Cache-Control: no-cache" "https://${FRONTEND_DOMAIN}/api/health?t=$(date +%s)" || true)
             PROVIDER=$(echo "$BODY" | jq -r '.data.provider // empty' 2>/dev/null || true)
-            echo "Attempt $i/24: live provider=${PROVIDER:-unknown}"
+            echo "Attempt $i/36: live provider=${PROVIDER:-unknown}"
             if [ "$PROVIDER" = "render" ]; then
               echo "Vercel cutover to Render confirmed live!"
               exit 0
             fi
             sleep 10
           done
-          echo "ERROR: Vercel did not confirm Render cutover within 240s; skipping Azure deallocate to avoid downtime."
+          echo "ERROR: Vercel did not confirm Render cutover within 360s; skipping Azure deallocate to avoid downtime."
           exit 1
 
       - name: Drain in-flight Azure requests
+        if: steps.guard.outputs.allow == 'true' && steps.push_cutover.outputs.changed == 'true'
         run: sleep 15
 
       - name: Azure Login
+        if: steps.guard.outputs.allow == 'true'
         uses: azure/login@v2
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
       - name: Deallocate Azure VM (stop compute billing)
+        if: steps.guard.outputs.allow == 'true'
         run: |
           echo "Deallocating Azure VM ${AZURE_VM} in ${AZURE_RG}..."
           az vm deallocate -g "$AZURE_RG" -n "$AZURE_VM"

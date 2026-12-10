@@ -2,7 +2,10 @@ name: Switch to Azure (Day Mode)
 
 on:
   schedule:
-    - cron: '45 3 * * *' # 9:15 AM IST daily (live before 9:30 AM IST)
+    # GitHub Actions crons only accept UTC (GMT); 03:45 UTC = 09:15 AM IST (UTC+05:30).
+    # Note: GitHub's shared schedule queue can delay runs by hours. For exact 09:15 AM IST
+    # execution, trigger workflow_dispatch from an IST-aware scheduler (see docs/DEPLOYMENT_AZURE_RENDER.md).
+    - cron: '45 3 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -21,19 +24,39 @@ jobs:
       FRONTEND_DOMAIN: ${{ vars.FRONTEND_DOMAIN || 'nodues-arcclub.tech' }}
       AZURE_API_ORIGIN: ${{ vars.AZURE_API_ORIGIN || '' }}
     steps:
+      - name: Verify IST local time window for scheduled runs
+        id: guard
+        run: |
+          IST_STR=$(TZ='Asia/Kolkata' date '+%Y-%m-%d %H:%M:%S %Z')
+          IST_HHMM=$(TZ='Asia/Kolkata' date '+%H%M')
+          echo "Current local time: $IST_STR (HHMM=$IST_HHMM), event=${{ github.event_name }}"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            IST_NUM=$((10#$IST_HHMM))
+            if [ "$IST_NUM" -lt 830 ] || [ "$IST_NUM" -ge 1730 ]; then
+              echo "Skipping delayed scheduled Day Mode switch outside 08:30-17:30 IST window ($IST_STR)."
+              echo "allow=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "allow=true" >> "$GITHUB_OUTPUT"
+
       - name: Checkout repository
+        if: steps.guard.outputs.allow == 'true'
         uses: actions/checkout@v4
 
       - name: Set lowercase image owner
+        if: steps.guard.outputs.allow == 'true'
         id: meta
         run: echo "owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
 
       - name: Azure Login
+        if: steps.guard.outputs.allow == 'true'
         uses: azure/login@v2
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
       - name: Start Azure VM and resolve target origin
+        if: steps.guard.outputs.allow == 'true'
         id: vm
         run: |
           echo "Starting Azure VM ${AZURE_VM} in ${AZURE_RG}..."
@@ -52,6 +75,7 @@ jobs:
           echo "origin=$ORIGIN" >> "$GITHUB_OUTPUT"
 
       - name: Pull latest API image, start stack, and verify local VM health
+        if: steps.guard.outputs.allow == 'true'
         run: |
           IMAGE="ghcr.io/${{ steps.meta.outputs.owner }}/nodues-api:latest"
           az vm run-command invoke \
@@ -100,6 +124,7 @@ jobs:
             "
 
       - name: External health gate (verify public reachability before switching Vercel)
+        if: steps.guard.outputs.allow == 'true'
         run: |
           TARGET="${{ steps.vm.outputs.origin }}/api/health"
           echo "Polling external Azure health endpoint: $TARGET"
@@ -118,6 +143,7 @@ jobs:
           exit 1
 
       - name: Update client/vercel.json and push to main
+        if: steps.guard.outputs.allow == 'true'
         id: push_cutover
         run: |
           node scripts/update-vercel-destination.mjs "${{ steps.vm.outputs.origin }}/api/:path*"
@@ -141,13 +167,13 @@ jobs:
           exit 1
 
       - name: Verify live Vercel frontend routes to Azure
-        if: steps.push_cutover.outputs.changed == 'true'
+        if: steps.guard.outputs.allow == 'true' && steps.push_cutover.outputs.changed == 'true'
         run: |
           echo "Waiting for Vercel deployment on https://${FRONTEND_DOMAIN}/api/health to serve from Azure..."
-          for i in $(seq 1 24); do
-            BODY=$(curl -fsS --max-time 8 "https://${FRONTEND_DOMAIN}/api/health" || true)
+          for i in $(seq 1 36); do
+            BODY=$(curl -fsSL --max-time 8 -H "Cache-Control: no-cache" "https://${FRONTEND_DOMAIN}/api/health?t=$(date +%s)" || true)
             PROVIDER=$(echo "$BODY" | jq -r '.data.provider // empty' 2>/dev/null || true)
-            echo "Attempt $i/24: live provider=${PROVIDER:-unknown}"
+            echo "Attempt $i/36: live provider=${PROVIDER:-unknown}"
             if [ "$PROVIDER" = "azure" ]; then
               echo "Day Mode live on Azure!"
               exit 0

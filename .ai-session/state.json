@@ -1,5 +1,5 @@
 {
-  "last_updated": "2026-12-03T16:37:00Z",
+  "last_updated": "2026-12-10T17:25:00Z",
   "completed": [
     "Implement Admin Feedback Dashboard",
     "Secure feedback API for Admin-only access",
@@ -39,7 +39,8 @@
     "Student Portal Status Tabs Standardization: Upgraded student status filter bar to the application-wide h-11 capsule tabs container, with spring-animated motion.div layoutId, icons (Layers, Clock, CheckCircle2, AlertTriangle), active/inactive count badges, horizontal touch-scrolling, Live Status indicator, and manual circular refresh button; added Dues filter with contextual empty states",
     "Production-Grade Zero-Lag Login Experience (Frontend UI/UX Isolated): Eliminated artificial 600ms setTimeout and sluggish 1.2s spring animation in Login.jsx; maintained confident loading state during route exit to prevent jarring reset flickers; added automatic redirection for authenticated sessions; resolved Status initial mount skeleton flash; strictly maintained 100% visual fidelity matching design tokens while keeping backend untouched",
     "Production-Grade Feedback System Hardening & Consolidation: Centralized feedback modal state in UIContext with single root FeedbackModal in App.jsx; fixed axiosInstance double-unwrap bug in client/src/api/feedback.js restoring admin pagination; removed raw JSON debug dump and console.logs from FeedbackReview.jsx and feedback.controller.js; added Zod validation, AO/Faculty refPath resolution, DB profile hydration for compact JWTs, HTML-escaped admin emails, feedbackLimiter (5 req/15m), compound indexes, status/role/rating/search filters, global KPI stats, and rate-capped student post-action triggers; verified with 171/171 passing server tests, 0 ESLint errors, and clean Vite build",
-    "Production-Grade Zero-Cloudflare Azure VM + Render + Vercel Day/Night Deployment Switching"
+    "Production-Grade Zero-Cloudflare Azure VM + Render + Vercel Day/Night Deployment Switching",
+    "Day/Night Switch Redirect Fix, IST Window Guard & Exact-Time Dispatch Documentation"
   ],
   "in_progress": [],
   "pending": [],
@@ -188,6 +189,11 @@
       "context": "Production-Grade Zero-Cloudflare Azure VM + Render + Vercel Day/Night Deployment Switching",
       "decision": "Implemented health-gated Day/Night switching using only Azure VM + Render + Vercel + GitHub Actions: 1) Single-Container Stack: Configured 1 Node API container (--max-old-space-size=1536, mem_limit 2200m, SERVER_PROVIDER=azure, ulimits 65536) + 1 Nginx container (worker_processes auto, worker_rlimit_nofile 32768, worker_connections 16384, port 5000:80) in server/docker-compose.yml with keepAliveTimeout=65000 in server.js, preserving in-process SSE, NodeCache singleflight, withClassLock, and rate limits without split-brain or Atlas M0 IOPS multiplication. 2) DB & Provider-Aware Health Gate: Upgraded /api/health and /health in server/src/app.js to verify mongoose.connection.readyState === 1 (503 on error) and report data.provider ('azure' or 'render'). 3) GHCR Pre-Built Images with Build Fallback: Configured .github/workflows/deploy.yml to run tests and push images to ghcr.io. 4) Zero-Downtime Cutover Workflows: Configured mode-day.yml (09:15 AM IST VM start -> dynamic public IP resolution -> external health gate -> JSON-safe vercel.json update via scripts/update-vercel-destination.mjs) and mode-night.yml (18:00 IST Render warm-up -> vercel.json update -> live Vercel provider === 'render' verification gate -> 15s drain -> az vm deallocate).",
       "trade_offs": "Avoids DNS/TLS subdomain propagation overhead by routing Vercel rewrites directly to the Azure VM's live public IP on port 5000 during Day Mode while preserving same-origin cookies and zero-downtime Render Night Mode fallbacks."
+    },
+    {
+      "context": "Day/Night Server Switching Delay & Night Mode Deallocation Failure",
+      "decision": "Investigated GitHub Actions run history and live health endpoints: 1) Cron expressions ('45 3 * * *' = 09:15 IST, '30 12 * * *' = 18:00 IST) were already properly offset for UTC+05:30, but GitHub Actions shared schedule queue delayed runs by 8-15 hours while workflow_dispatch runs started in ~4s. Added TZ='Asia/Kolkata' IST window guards on schedule events in mode-day.yml (08:30-17:30 IST) and mode-night.yml (17:30-08:30 IST) so late cron deliveries never switch modes at the wrong time of day. 2) Fixed Night Mode 100% failure where curl -fsS without -L failed on nodues-arcclub.tech 307 redirect to www.nodues-arcclub.tech, causing empty provider checks and skipped Azure VM deallocation. Upgraded to curl -fsSL with cache-busting query and 360s wait window. 3) Documented exact-time Asia/Kolkata workflow_dispatch scheduling via cron-job.org / Azure Logic App in docs/DEPLOYMENT_AZURE_RENDER.md.",
+      "trade_offs": "Prevents wrong-mode switching from GitHub scheduler lag and eliminates Night Mode VM deallocation skips; exact-minute unattended scheduling requires external workflow_dispatch trigger since GitHub Actions schedule has no SLA or timezone support."
     }
   ],
   "blockers": []
