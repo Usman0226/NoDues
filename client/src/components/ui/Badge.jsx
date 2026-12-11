@@ -11,6 +11,10 @@ const STATUS_MAP = {
   open:         { bg: 'bg-sky-400/10', text: 'text-sky-600', dot: 'bg-sky-500', border: 'border-sky-500/20', label: 'Open' },
   'in-review':  { bg: 'bg-amber-400/10', text: 'text-amber-600', dot: 'bg-amber-500', border: 'border-amber-500/20', label: 'In Review' },
   closed:       { bg: 'bg-emerald-400/10', text: 'text-emerald-600', dot: 'bg-emerald-500', border: 'border-emerald-500/20', label: 'Resolved' },
+  connected:    { bg: 'bg-emerald-400/10', text: 'text-emerald-600', dot: 'bg-emerald-500', border: 'border-emerald-500/20', label: 'Connected' },
+  failed:       { bg: 'bg-red-400/10', text: 'text-red-600', dot: 'bg-red-500', border: 'border-red-500/20', label: 'Failed' },
+  exhausted:    { bg: 'bg-red-400/10', text: 'text-red-600', dot: 'bg-red-500', border: 'border-red-500/20', label: 'Exhausted' },
+  untested:     { bg: 'bg-slate-400/10', text: 'text-slate-600', dot: 'bg-slate-500', border: 'border-slate-500/20', label: 'Untested' },
 };
 
 const Badge = ({ status, children, className = '' }) => {
