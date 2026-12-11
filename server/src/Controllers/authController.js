@@ -11,7 +11,16 @@ import ErrorResponse from '../utils/errorResponse.js';
 import cache from '../config/cache.js';
 import logger from '../utils/logger.js';
 import crypto from 'crypto';
-import { testConnection, sendCredentialEmail } from '../services/emailService.js';
+import { z } from 'zod';
+import { escapeRegExp } from '../utils/validation.js';
+import {
+  testConnection,
+  sendCredentialEmail,
+  getConfiguredAccountsStatus,
+  getLastConnectivitySnapshot,
+  sendTestEmail,
+  formatAccountLabel,
+} from '../services/emailService.js';
 
 const COOKIE_OPTIONS = {
   httpOnly: true,
@@ -497,39 +506,81 @@ export const getMe = async (req, res, next) => {
 
 // ── Email Diagnostics (Admin Only) ──────────────────────────────────────────
 
+const emailLogsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(15),
+  status: z.enum(['success', 'failure']).optional(),
+  provider: z.enum(['BREVO_API', 'SMTP', 'NONE']).optional(),
+  role: z.enum(['student', 'faculty', 'admin', 'system']).optional(),
+  search: z.string().trim().max(100).optional(),
+});
+
+const runDiagBodySchema = z.object({
+  accountId: z.string().trim().regex(/^(brevo|smtp)_\d+$/).optional(),
+});
+
+const sendTestEmailBodySchema = z.object({
+  recipient: z.string().trim().email('Please provide a valid recipient email address'),
+  accountId: z.string().trim().regex(/^(brevo|smtp)_\d+$/).optional(),
+});
+
 /**
  * GET /api/auth/diag/status
- * Get usage stats for all SMTP accounts
+ * Get usage stats, delivery metrics, and provider account inventory (Brevo + SMTP)
  */
 export const getEmailStats = async (req, res, next) => {
   try {
     const today = new Date().toISOString().split('T')[0];
-    const quota = await EmailQuota.findOne({ date: today }).lean();
-    
-    // Discover accounts on the fly to get current count
-    const ACCOUNT_LIMIT = parseInt(process.env.SMTP_DAILY_LIMIT) || 300;
-    
-    // Construct masked account info
-    const accounts = [];
-    let i = 1;
-    while (process.env[`SMTP_USER${i === 1 ? '' : `_${i}`}`]) {
-      const user = process.env[`SMTP_USER${i === 1 ? '' : `_${i}`}`];
-      accounts.push({
-        index: i - 1,
-        user: user.replace(/(.{2}).+(.{2})@/, "$1***$2@"),
-        sent: quota?.usage?.[i - 1] || 0,
-        limit: ACCOUNT_LIMIT
-      });
-      i++;
-    }
+    const startOfToday = new Date(`${today}T00:00:00.000Z`);
+    const last24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+    const [quota, todayLogsAgg, last24hAgg] = await Promise.all([
+      EmailQuota.findOne({ date: today }).lean(),
+      EmailLog.aggregate([
+        { $match: { timestamp: { $gte: startOfToday } } },
+        { $group: { _id: '$status', count: { $sum: 1 } } },
+      ]),
+      EmailLog.aggregate([
+        { $match: { timestamp: { $gte: last24h } } },
+        { $group: { _id: '$status', count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const accounts = getConfiguredAccountsStatus(quota?.usage || {});
+    const totalLimit = accounts.reduce((sum, acc) => sum + acc.limit, 0);
+    const totalSent = accounts.reduce((sum, acc) => sum + acc.sent, 0);
+    const totalRemaining = accounts.reduce((sum, acc) => sum + acc.remaining, 0);
+
+    const todaySuccess = todayLogsAgg.find((d) => d._id === 'success')?.count || 0;
+    const todayFailure = todayLogsAgg.find((d) => d._id === 'failure')?.count || 0;
+    const h24Success = last24hAgg.find((d) => d._id === 'success')?.count || 0;
+    const h24Failure = last24hAgg.find((d) => d._id === 'failure')?.count || 0;
+    const h24Total = h24Success + h24Failure;
+    const failureRate24h = h24Total > 0 ? Number(((h24Failure / h24Total) * 100).toFixed(1)) : 0;
 
     return res.status(200).json({
       success: true,
       data: {
         today,
         accounts,
-        totalSent: accounts.reduce((sum, acc) => sum + acc.sent, 0)
-      }
+        totalSent,
+        summary: {
+          totalAccounts: accounts.length,
+          activeAccounts: accounts.filter((a) => !a.exhausted).length,
+          exhaustedAccounts: accounts.filter((a) => a.exhausted).length,
+          brevoAccounts: accounts.filter((a) => a.provider === 'BREVO_API').length,
+          smtpAccounts: accounts.filter((a) => a.provider === 'SMTP').length,
+          totalSent,
+          totalLimit,
+          totalRemaining,
+          sentTodaySuccess: todaySuccess,
+          sentTodayFailed: todayFailure,
+          last24hTotal: h24Total,
+          last24hFailed: h24Failure,
+          failureRate24h,
+        },
+        lastConnectivityCheck: getLastConnectivitySnapshot(),
+      },
     });
   } catch (err) {
     next(err);
@@ -538,33 +589,91 @@ export const getEmailStats = async (req, res, next) => {
 
 /**
  * GET /api/auth/diag/logs
- * Get delivery history
+ * Get delivery history with pagination, filtering, and ReDoS-safe search
  */
 export const getEmailLogs = async (req, res, next) => {
   try {
-    const { page = 1, limit = 20, status } = req.query;
+    const parsed = emailLogsQuerySchema.safeParse({
+      page: req.query.page || undefined,
+      limit: req.query.limit || undefined,
+      status: req.query.status || undefined,
+      provider: req.query.provider || undefined,
+      role: req.query.role || undefined,
+      search: req.query.search || undefined,
+    });
+
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VAL_001',
+          message: parsed.error.issues[0]?.message || 'Invalid query parameters',
+          statusCode: 400,
+        },
+      });
+    }
+
+    const { page, limit, status, provider, role, search } = parsed.data;
     const query = {};
     if (status) query.status = status;
+    if (role) query.role = role;
 
-    const skip = (Number(page) - 1) * Number(limit);
-    const [logs, total] = await Promise.all([
+    if (provider === 'BREVO_API') {
+      query.$or = [{ provider: 'BREVO_API' }, { accountIndex: { $lt: 0 } }];
+    } else if (provider === 'SMTP') {
+      query.$or = [
+        { provider: 'SMTP', accountIndex: { $gte: 0 } },
+        { provider: { $exists: false }, accountIndex: { $gte: 0 } },
+      ];
+    } else if (provider === 'NONE') {
+      query.provider = 'NONE';
+    }
+
+    if (search) {
+      const safeRegex = new RegExp(escapeRegExp(search), 'i');
+      const searchClause = [
+        { recipient: safeRegex },
+        { subject: safeRegex },
+        { triggeredBy: safeRegex },
+      ];
+      if (query.$or) {
+        query.$and = [{ $or: query.$or }, { $or: searchClause }];
+        delete query.$or;
+      } else {
+        query.$or = searchClause;
+      }
+    }
+
+    const skip = (page - 1) * limit;
+    const [rawLogs, total] = await Promise.all([
       EmailLog.find(query)
         .sort({ timestamp: -1 })
         .skip(skip)
-        .limit(Number(limit))
+        .limit(limit)
         .lean(),
-      EmailLog.countDocuments(query)
+      EmailLog.countDocuments(query),
     ]);
+
+    const logs = rawLogs.map((log) => {
+      const resolvedProvider =
+        log.provider || (log.accountIndex < 0 ? 'BREVO_API' : 'SMTP');
+      return {
+        ...log,
+        provider: resolvedProvider,
+        accountLabel:
+          log.accountLabel || formatAccountLabel(log.accountIndex, resolvedProvider),
+      };
+    });
 
     return res.status(200).json({
       success: true,
       data: logs,
       pagination: {
-        page: Number(page),
-        limit: Number(limit),
+        page,
+        limit,
         total,
-        pages: Math.ceil(total / Number(limit))
-      }
+        pages: Math.max(1, Math.ceil(total / limit)),
+      },
     });
   } catch (err) {
     next(err);
@@ -573,14 +682,112 @@ export const getEmailLogs = async (req, res, next) => {
 
 /**
  * POST /api/auth/diag/test
- * Run connectivity test for all accounts
+ * Run live connectivity test for all configured accounts (or one specific accountId)
  */
 export const runEmailDiag = async (req, res, next) => {
   try {
-    const results = await testConnection();
+    const parsed = runDiagBodySchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VAL_001',
+          message: parsed.error.issues[0]?.message || 'Invalid diagnostic test parameters',
+          statusCode: 400,
+        },
+      });
+    }
+
+    const { accountId } = parsed.data;
+    const results = await testConnection({ accountId });
+
+    if (accountId && results.length === 0) {
+      return next(new ErrorResponse(`Email account "${accountId}" is not configured`, 404, 'DB_002'));
+    }
+
+    const connected = results.filter((r) => r.status === 'connected').length;
+    const failed = results.filter((r) => r.status === 'error').length;
+    const testedAt = new Date().toISOString();
+
+    logger.audit('EMAIL_DIAG_TEST_RUN', {
+      actor: req.user?.userId || 'admin',
+      accountId: accountId || 'all',
+      total: results.length,
+      connected,
+      failed,
+    });
+
     return res.status(200).json({
       success: true,
-      data: results
+      data: {
+        testedAt,
+        summary: {
+          total: results.length,
+          connected,
+          failed,
+        },
+        results,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/auth/diag/send-test
+ * Dispatch a real test email to verify end-to-end delivery
+ */
+export const sendEmailTest = async (req, res, next) => {
+  try {
+    const parsed = sendTestEmailBodySchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VAL_001',
+          message: parsed.error.issues[0]?.message || 'Invalid test email payload',
+          statusCode: 400,
+        },
+      });
+    }
+
+    const { recipient, accountId } = parsed.data;
+    const result = await sendTestEmail({
+      to: recipient,
+      accountId: accountId || null,
+      triggeredBy: (req.user?.userId || req.user?.email || 'ADMIN').toString(),
+    });
+
+    logger.audit('EMAIL_TEST_DISPATCHED', {
+      actor: req.user?.userId || 'admin',
+      recipient,
+      accountId: accountId || 'auto',
+      delivered: result.delivered,
+      provider: result.provider || null,
+    });
+
+    if (!result.delivered) {
+      const status =
+        result.code === 'ACCOUNT_NOT_FOUND'
+          ? 404
+          : result.code === 'INVALID_ACCOUNT_ID'
+          ? 400
+          : 502;
+      return res.status(status).json({
+        success: false,
+        error: {
+          code: result.code || 'EXT_001',
+          message: result.error || 'Failed to deliver test email',
+          statusCode: status,
+        },
+        data: result,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: result,
     });
   } catch (err) {
     next(err);

@@ -16,5 +16,7 @@ scratch
 node_modules/
 backups/
 merges/
-
+brag-output/
+brag.mp4
+brag.*
 

@@ -30,6 +30,20 @@ const emailLogSchema = new mongoose.Schema({
     type: Number,
     required: true
   },
+  provider: {
+    type: String,
+    enum: ['BREVO_API', 'SMTP', 'NONE'],
+    default: 'SMTP',
+    index: true
+  },
+  accountLabel: {
+    type: String,
+    default: null
+  },
+  latencyMs: {
+    type: Number,
+    default: null
+  },
   timestamp: {
     type: Date,
     default: Date.now,

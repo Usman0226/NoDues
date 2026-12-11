@@ -8,6 +8,7 @@ import {
   getEmailStats,
   getEmailLogs,
   runEmailDiag,
+  sendEmailTest,
   forgotPassword,
 } from '../Controllers/authController.js';
 import { protect } from '../middlewares/auth.js';
@@ -36,5 +37,6 @@ router.get('/me', protect, getMe);
 router.get('/diag/status', protect, RoleGuard(['admin']), getEmailStats);
 router.get('/diag/logs', protect, RoleGuard(['admin']), getEmailLogs);
 router.post('/diag/test', protect, RoleGuard(['admin']), runEmailDiag);
+router.post('/diag/send-test', protect, RoleGuard(['admin']), sendEmailTest);
 
 export default router;
