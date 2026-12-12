@@ -1,4 +1,4 @@
-name: Build & Deploy Backend (Azure)
+name: Build, Test & Deploy
 
 on:
   push:
@@ -6,11 +6,19 @@ on:
       - main
     paths:
       - 'server/**'
+      - 'client/**'
+      - '.github/workflows/deploy.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'server/**'
+      - 'client/**'
       - '.github/workflows/deploy.yml'
   workflow_dispatch:
 
 concurrency:
-  group: deploy-azure
+  group: ci-deploy-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -18,7 +26,27 @@ permissions:
   packages: write
 
 jobs:
-  test-and-build:
+  client-ci:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install client dependencies, lint & verify production build
+        working-directory: client
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+
+  server-test-and-build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -31,17 +59,21 @@ jobs:
           cache: 'npm'
           cache-dependency-path: server/package-lock.json
 
-      - name: Install server dependencies & run test suite
+      - name: Install server dependencies & run full test suite
         working-directory: server
+        env:
+          NODE_ENV: test
         run: |
           npm ci
-          node --test --test-concurrency=1 test/**/*.test.js
+          node --test --test-concurrency=2 test/**/*.test.js
 
       - name: Set lowercase image owner
+        if: github.event_name != 'pull_request'
         id: meta
         run: echo "owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -49,9 +81,11 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
+        if: github.event_name != 'pull_request'
         uses: docker/setup-buildx-action@v3
 
       - name: Build and push API image to GHCR
+        if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v6
         with:
           context: ./server
@@ -63,8 +97,12 @@ jobs:
           cache-to: type=gha,mode=max
 
   deploy-vm:
-    needs: test-and-build
+    if: github.event_name != 'pull_request'
+    needs: [client-ci, server-test-and-build]
     runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-azure
+      cancel-in-progress: false
     env:
       AZURE_RG: ${{ vars.AZURE_RESOURCE_GROUP || 'NoDues_group' }}
       AZURE_VM: ${{ vars.AZURE_VM_NAME || 'NoDues-VM' }}
@@ -75,7 +113,7 @@ jobs:
           AZURE_CREDENTIALS_VAL: ${{ secrets.AZURE_CREDENTIALS }}
         run: |
           if [ -z "$AZURE_CREDENTIALS_VAL" ]; then
-            echo "AZURE_CREDENTIALS secret not configured; skipping live VM rollout (image pushed to GHCR)."
+            echo "::notice::AZURE_CREDENTIALS secret not configured; skipping live VM rollout (image pushed to GHCR)."
             echo "configured=false" >> "$GITHUB_OUTPUT"
           else
             echo "configured=true" >> "$GITHUB_OUTPUT"
@@ -100,7 +138,7 @@ jobs:
           echo "VM power state: $POWER_STATE"
           echo "power_state=$POWER_STATE" >> "$GITHUB_OUTPUT"
 
-      - name: Pull latest image and restart stack on running VM
+      - name: Pull latest image, restart stack + nginx, and verify health on running VM
         if: steps.creds.outputs.configured == 'true' && steps.vm_state.outputs.power_state == 'PowerState/running'
         run: |
           IMAGE="ghcr.io/${{ steps.meta.outputs.owner }}/nodues-api:latest"
@@ -122,7 +160,8 @@ jobs:
               fi
 
               if [ -d \"\$ROOT_DIR/.git\" ]; then
-                git -C \"\$ROOT_DIR\" pull --ff-only origin main || true
+                git -C \"\$ROOT_DIR\" fetch origin main
+                git -C \"\$ROOT_DIR\" reset --hard origin/main
               fi
 
               cd \"\$SERVER_DIR\"
@@ -135,9 +174,12 @@ jobs:
                 echo 'GHCR pull failed; falling back to local docker compose build...'
                 docker compose up -d --build --remove-orphans
               fi
+
+              # Force-recreate nginx so upstream DNS cache resolves the new api container IP (prevents 502s)
+              docker compose up -d --force-recreate --no-deps nginx
               docker image prune -f >/dev/null 2>&1 || true
 
-              for i in \$(seq 1 18); do
+              for i in \$(seq 1 24); do
                 if curl -fsS http://127.0.0.1:5000/api/health; then
                   echo ''
                   echo 'Azure VM deploy healthy.'
@@ -146,10 +188,12 @@ jobs:
                 sleep 5
               done
               echo 'Health check failed after deployment!'
-              docker compose logs --tail=50 api
+              docker compose logs --tail=50 api nginx
               exit 1
             "
 
       - name: Skip live restart if VM is deallocated
         if: steps.creds.outputs.configured == 'true' && steps.vm_state.outputs.power_state != 'PowerState/running'
-        run: echo "VM is currently ${{ steps.vm_state.outputs.power_state }} (Night Mode). Next Day Mode boot will pull the new GHCR image automatically."
+        run: |
+          echo "VM is currently ${{ steps.vm_state.outputs.power_state }} (Night Mode). Next Day Mode boot will pull the new GHCR image automatically."
+          echo "VM skipped (${{ steps.vm_state.outputs.power_state }}); new GHCR image \`${{ github.sha }}\` is staged." >> "$GITHUB_STEP_SUMMARY"

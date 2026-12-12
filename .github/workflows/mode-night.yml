@@ -2,10 +2,11 @@ name: Switch to Render (Night Mode)
 
 on:
   schedule:
-    # GitHub Actions crons only accept UTC (GMT); 12:30 UTC = 06:00 PM IST (UTC+05:30).
-    # Note: GitHub's shared schedule queue can delay runs by hours. For exact 06:00 PM IST
-    # execution, trigger workflow_dispatch from an IST-aware scheduler (see docs/DEPLOYMENT_AZURE_RENDER.md).
-    - cron: '30 12 * * *'
+    # GitHub Actions shared crons run on a best-effort UTC queue (often delayed by hours).
+    # Two staggered Night-window crons improve fallback hit rate; for exact 06:00 PM IST switching,
+    # trigger workflow_dispatch via scripts/setup-ist-scheduler.sh or cron-job.org (see docs/DEPLOYMENT_AZURE_RENDER.md).
+    - cron: '30 12 * * *'  # 06:00 PM IST
+    - cron: '0 13 * * *'   # 06:30 PM IST fallback
   workflow_dispatch:
 
 concurrency:
@@ -32,8 +33,11 @@ jobs:
           echo "Current local time: $IST_STR (HHMM=$IST_HHMM), event=${{ github.event_name }}"
           if [ "${{ github.event_name }}" = "schedule" ]; then
             IST_NUM=$((10#$IST_HHMM))
-            if [ "$IST_NUM" -ge 830 ] && [ "$IST_NUM" -lt 1730 ]; then
-              echo "Skipping delayed scheduled Night Mode switch during Day window 08:30-17:30 IST ($IST_STR)."
+            if [ "$IST_NUM" -ge 800 ] && [ "$IST_NUM" -lt 1730 ]; then
+              MSG="Skipped delayed GitHub schedule run at $IST_STR (inside Day window 08:00-17:30 IST). Configure workflow_dispatch scheduler for exact 06:00 PM IST execution."
+              echo "::warning::$MSG"
+              echo "### Night Mode Skipped (Delayed Schedule)" >> "$GITHUB_STEP_SUMMARY"
+              echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
               echo "allow=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -49,7 +53,7 @@ jobs:
         run: |
           TARGET="https://${RENDER_HOST}/api/health"
           echo "Waking Render origin $TARGET..."
-          for i in $(seq 1 24); do
+          for i in $(seq 1 30); do
             BODY=$(curl -fsS --max-time 10 "$TARGET" || true)
             if [ -n "$BODY" ]; then
               OK=$(echo "$BODY" | jq -r '(.success == true and .checks.db == "ok") // false')
@@ -58,10 +62,10 @@ jobs:
                 exit 0
               fi
             fi
-            echo "Attempt $i/24: waiting 5s for Render cold start..."
+            echo "Attempt $i/30: waiting 5s for Render cold start..."
             sleep 5
           done
-          echo "ERROR: Render failed health check after 120s. Aborting cutover and keeping Azure online to prevent outage."
+          echo "ERROR: Render failed health check after 150s. Aborting cutover and keeping Azure online to prevent outage."
           exit 1
 
       - name: Update client/vercel.json to Render and push to main
@@ -84,25 +88,26 @@ jobs:
               exit 0
             fi
             echo "Push attempt $attempt failed; rebasing on origin/main..."
-            git pull --rebase origin main
+            git pull --rebase --autostash origin main
           done
           exit 1
 
       - name: Wait until live Vercel frontend serves from Render (zero-downtime gate)
-        if: steps.guard.outputs.allow == 'true' && steps.push_cutover.outputs.changed == 'true'
+        if: steps.guard.outputs.allow == 'true'
+        id: vercel_gate
         run: |
-          echo "Waiting for Vercel to finish deploying Render rewrite on https://${FRONTEND_DOMAIN}/api/health..."
-          for i in $(seq 1 36); do
+          echo "Verifying https://${FRONTEND_DOMAIN}/api/health routes to Render before stopping Azure..."
+          for i in $(seq 1 42); do
             BODY=$(curl -fsSL --max-time 10 -H "Cache-Control: no-cache" "https://${FRONTEND_DOMAIN}/api/health?t=$(date +%s)" || true)
             PROVIDER=$(echo "$BODY" | jq -r '.data.provider // empty' 2>/dev/null || true)
-            echo "Attempt $i/36: live provider=${PROVIDER:-unknown}"
+            echo "Attempt $i/42: live provider=${PROVIDER:-unknown}"
             if [ "$PROVIDER" = "render" ]; then
               echo "Vercel cutover to Render confirmed live!"
               exit 0
             fi
             sleep 10
           done
-          echo "ERROR: Vercel did not confirm Render cutover within 360s; skipping Azure deallocate to avoid downtime."
+          echo "ERROR: Vercel did not confirm Render cutover within 420s; skipping Azure deallocate to avoid downtime."
           exit 1
 
       - name: Drain in-flight Azure requests
@@ -115,9 +120,18 @@ jobs:
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
-      - name: Deallocate Azure VM (stop compute billing)
+      - name: Check VM state and deallocate only if running
         if: steps.guard.outputs.allow == 'true'
         run: |
+          POWER_STATE=$(az vm get-instance-view -g "$AZURE_RG" -n "$AZURE_VM" --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code" -o tsv || echo "unknown")
+          echo "Current Azure VM power state: $POWER_STATE"
+          if [ "$POWER_STATE" = "PowerState/deallocated" ] || [ "$POWER_STATE" = "PowerState/stopped" ]; then
+            echo "Azure VM is already deallocated; Night Mode verified on Render."
+            echo "### Night Mode Active (Already Deallocated)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           echo "Deallocating Azure VM ${AZURE_VM} in ${AZURE_RG}..."
           az vm deallocate -g "$AZURE_RG" -n "$AZURE_VM"
           echo "Night Mode active on Render; Azure VM deallocated."
+          echo "### Night Mode Active" >> "$GITHUB_STEP_SUMMARY"
+          echo "Render verified live on \`https://${FRONTEND_DOMAIN}\`; Azure VM \`${AZURE_VM}\` deallocated." >> "$GITHUB_STEP_SUMMARY"

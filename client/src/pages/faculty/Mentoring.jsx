@@ -153,8 +153,76 @@ const Mentoring = () => {
     }
   }, sseEvents);
 
+  // Inspect student clearance details
+  const handleInspectClearance = useCallback(async (studentId) => {
+    setSelectedStudentId(studentId);
+    setInspectModalOpen(true);
+    setClearanceLoading(true);
+    setClearanceError('');
+    try {
+      const res = await getMenteeClearance(studentId);
+      setClearanceData(res?.data || null);
+    } catch (err) {
+      const msg = err?.message || 'Failed to load student clearance breakdown';
+      setClearanceError(msg);
+      toast.error(msg);
+    } finally {
+      setClearanceLoading(false);
+    }
+  }, []);
+
+  // Handle reset back to pending with optimistic update
+  const handleResetToPending = useCallback(async (approvalId, studentName) => {
+    if (!approvalId) return;
+    setActionLoading(approvalId);
+
+    setMentees((prev) =>
+      prev.map((m) => {
+        if (m.mentorApproval?._id === approvalId) {
+          const wasApproved = m.mentorApproval.action === 'approved';
+          const wasDue = m.mentorApproval.action === 'due_marked';
+          const updatedStats = {
+            ...m.stats,
+            approved: Math.max(0, (m.stats?.approved || 0) - (wasApproved ? 1 : 0)),
+            due: Math.max(0, (m.stats?.due || 0) - (wasDue ? 1 : 0)),
+            pending: (m.stats?.pending || 0) + 1,
+          };
+          updatedStats.percent = updatedStats.total > 0 ? Math.round((updatedStats.approved / updatedStats.total) * 100) : 0;
+          return {
+            ...m,
+            isMyActionPending: true,
+            isMyDueFlagged: false,
+            mentorApproval: {
+              ...m.mentorApproval,
+              action: 'pending',
+              dueType: null,
+              remarks: null,
+            },
+            stats: updatedStats,
+            overallStatus: 'pending',
+          };
+        }
+        return m;
+      })
+    );
+
+    try {
+      await updateApproval(approvalId, { action: 'pending', dueType: null, remarks: null });
+      toast.success(`Action reversed for ${studentName}`);
+      await fetchMenteesData(true);
+      if (inspectModalOpen && clearanceData) {
+        handleInspectClearance(selectedStudentId);
+      }
+    } catch (err) {
+      toast.error(err?.message || 'Failed to reset approval');
+      await fetchMenteesData(true);
+    } finally {
+      setActionLoading(null);
+    }
+  }, [fetchMenteesData, handleInspectClearance, inspectModalOpen, clearanceData, selectedStudentId]);
+
   // Handle single approval with optimistic update and instant Undo option
-  const handleApprove = async (approvalId, studentName) => {
+  const handleApprove = useCallback(async (approvalId, studentName) => {
     if (!approvalId) return;
     setActionLoading(approvalId);
 
@@ -216,10 +284,10 @@ const Mentoring = () => {
     } finally {
       setActionLoading(null);
     }
-  };
+  }, [fetchMenteesData, handleInspectClearance, handleResetToPending, inspectModalOpen, clearanceData, selectedStudentId]);
 
   // Handle direct clear due with optimistic update
-  const handleClearDue = async (approvalId, studentName) => {
+  const handleClearDue = useCallback(async (approvalId, studentName) => {
     if (!approvalId) return;
     setActionLoading(approvalId);
 
@@ -263,60 +331,10 @@ const Mentoring = () => {
     } finally {
       setActionLoading(null);
     }
-  };
-
-  // Handle reset back to pending with optimistic update
-  const handleResetToPending = async (approvalId, studentName) => {
-    if (!approvalId) return;
-    setActionLoading(approvalId);
-
-    setMentees((prev) =>
-      prev.map((m) => {
-        if (m.mentorApproval?._id === approvalId) {
-          const wasApproved = m.mentorApproval.action === 'approved';
-          const wasDue = m.mentorApproval.action === 'due_marked';
-          const updatedStats = {
-            ...m.stats,
-            approved: Math.max(0, (m.stats?.approved || 0) - (wasApproved ? 1 : 0)),
-            due: Math.max(0, (m.stats?.due || 0) - (wasDue ? 1 : 0)),
-            pending: (m.stats?.pending || 0) + 1,
-          };
-          updatedStats.percent = updatedStats.total > 0 ? Math.round((updatedStats.approved / updatedStats.total) * 100) : 0;
-          return {
-            ...m,
-            isMyActionPending: true,
-            isMyDueFlagged: false,
-            mentorApproval: {
-              ...m.mentorApproval,
-              action: 'pending',
-              dueType: null,
-              remarks: null,
-            },
-            stats: updatedStats,
-            overallStatus: 'pending',
-          };
-        }
-        return m;
-      })
-    );
-
-    try {
-      await updateApproval(approvalId, { action: 'pending', dueType: null, remarks: null });
-      toast.success(`Action reversed for ${studentName}`);
-      await fetchMenteesData(true);
-      if (inspectModalOpen && clearanceData) {
-        handleInspectClearance(selectedStudentId);
-      }
-    } catch (err) {
-      toast.error(err?.message || 'Failed to reset approval');
-      await fetchMenteesData(true);
-    } finally {
-      setActionLoading(null);
-    }
-  };
+  }, [fetchMenteesData, handleInspectClearance, inspectModalOpen, clearanceData, selectedStudentId]);
 
   // Open mark due modal (callable from table row or inspection breakdown modal)
-  const openMarkDueModal = (target) => {
+  const openMarkDueModal = useCallback((target) => {
     if (!target) return;
     const approvalId = target.mentorApproval?._id || target.approvalId;
     if (!approvalId) return;
@@ -331,7 +349,7 @@ const Mentoring = () => {
     setDueRemarks('');
     setDueAmount('');
     setDueModalOpen(true);
-  };
+  }, []);
 
   // Submit mark due with optimistic update
   const handleSubmitMarkDue = async (e) => {
@@ -377,24 +395,6 @@ const Mentoring = () => {
       toast.error(msg);
     } finally {
       setDueSubmitting(false);
-    }
-  };
-
-  // Inspect student clearance details
-  const handleInspectClearance = async (studentId) => {
-    setSelectedStudentId(studentId);
-    setInspectModalOpen(true);
-    setClearanceLoading(true);
-    setClearanceError('');
-    try {
-      const res = await getMenteeClearance(studentId);
-      setClearanceData(res?.data || null);
-    } catch (err) {
-      const msg = err?.message || 'Failed to load student clearance breakdown';
-      setClearanceError(msg);
-      toast.error(msg);
-    } finally {
-      setClearanceLoading(false);
     }
   };
 
@@ -781,7 +781,7 @@ const Mentoring = () => {
         );
       }
     }
-  ], [actionLoading]);
+  ], [actionLoading, handleApprove, handleClearDue, handleResetToPending, openMarkDueModal, handleInspectClearance]);
 
   const subtitleText = useMemo(() => {
     if (summary.pendingMyApproval > 0) {

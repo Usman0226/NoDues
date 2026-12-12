@@ -124,10 +124,11 @@ const Login = () => {
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        className="relative min-h-[100svh] bg-[#fcfcfd] overflow-hidden flex items-center justify-center p-4"
+        className="relative min-h-[100dvh] bg-[#fcfcfd] overflow-hidden flex items-center justify-center p-4"
       >
-        {/* Visually identical soft ambient background without mobile blur rasterization lag */}
-        <div className="absolute inset-0 pointer-events-none">
+        {/* Subtle grain texture + ambient glow clipped cleanly inside background wrapper */}
+        <div className="absolute inset-0 overflow-hidden pointer-events-none">
+          <div className="absolute inset-0 noise-bg opacity-[0.4]" />
           <div className="absolute -bottom-10 -right-10 sm:-bottom-24 sm:-right-24 select-none pointer-events-none">
             <h2 className="text-[45vw] sm:text-[24vw] font-black text-navy/[0.025] leading-none tracking-[-0.08em] uppercase">
               ARC
@@ -160,7 +161,7 @@ const Login = () => {
               : '0 48px 96px -24px rgba(0,0,0,0.12)',
             borderColor: successFlash ? 'rgba(16, 185, 129, 0.3)' : 'rgba(255, 255, 255, 0.8)',
           }}
-          className="relative z-10 w-full max-w-md bg-white/90 sm:backdrop-blur-md rounded-[2.5rem] border p-6 sm:p-10"
+          className="relative z-10 w-full max-w-md bg-white/80 backdrop-blur-xl rounded-[2.5rem] border p-6 sm:p-10"
         >
           <div className="text-center mb-6 min-h-[62px]">
             <h1 className="text-4xl sm:text-5xl font-brand text-navy leading-none tracking-tight">
@@ -261,7 +262,7 @@ const Login = () => {
                         <button 
                           type="button"
                           onClick={() => { setView('forgot'); setError(''); }} 
-                          className='text-indigo-600 text-[10px] font-black hover:text-navy transition-colors'
+                          className='text-indigo-600 text-[10px] font-black hover:text-navy transition-colors cursor-pointer'
                         >
                           Forgot Password ?
                         </button>
@@ -300,7 +301,7 @@ const Login = () => {
               >
                 <button 
                   onClick={() => { setView('login'); setForgotSent(false); setError(''); }}
-                  className="flex items-center gap-2 text-zinc-400 hover:text-navy transition-colors mb-6 text-[10px] font-black uppercase tracking-widest"
+                  className="flex items-center gap-2 text-zinc-400 hover:text-navy transition-colors mb-6 text-[10px] font-black uppercase tracking-widest cursor-pointer"
                 >
                   <ArrowLeft size={14} /> Back to login
                 </button>

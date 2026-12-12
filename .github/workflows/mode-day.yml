@@ -2,10 +2,11 @@ name: Switch to Azure (Day Mode)
 
 on:
   schedule:
-    # GitHub Actions crons only accept UTC (GMT); 03:45 UTC = 09:15 AM IST (UTC+05:30).
-    # Note: GitHub's shared schedule queue can delay runs by hours. For exact 09:15 AM IST
-    # execution, trigger workflow_dispatch from an IST-aware scheduler (see docs/DEPLOYMENT_AZURE_RENDER.md).
-    - cron: '45 3 * * *'
+    # GitHub Actions shared crons run on a best-effort UTC queue (often delayed by hours).
+    # Two staggered Day-window crons improve fallback hit rate; for exact 09:15 AM IST switching,
+    # trigger workflow_dispatch via scripts/setup-ist-scheduler.sh or cron-job.org (see docs/DEPLOYMENT_AZURE_RENDER.md).
+    - cron: '45 3 * * *'   # 09:15 AM IST
+    - cron: '15 4 * * *'   # 09:45 AM IST fallback
   workflow_dispatch:
 
 concurrency:
@@ -32,8 +33,11 @@ jobs:
           echo "Current local time: $IST_STR (HHMM=$IST_HHMM), event=${{ github.event_name }}"
           if [ "${{ github.event_name }}" = "schedule" ]; then
             IST_NUM=$((10#$IST_HHMM))
-            if [ "$IST_NUM" -lt 830 ] || [ "$IST_NUM" -ge 1730 ]; then
-              echo "Skipping delayed scheduled Day Mode switch outside 08:30-17:30 IST window ($IST_STR)."
+            if [ "$IST_NUM" -lt 830 ] || [ "$IST_NUM" -ge 1630 ]; then
+              MSG="Skipped delayed GitHub schedule run at $IST_STR (outside Day Mode window 08:30-16:30 IST). Configure workflow_dispatch scheduler for exact 09:15 AM IST execution."
+              echo "::warning::$MSG"
+              echo "### Day Mode Skipped (Delayed Schedule)" >> "$GITHUB_STEP_SUMMARY"
+              echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
               echo "allow=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -74,7 +78,7 @@ jobs:
           echo "Resolved Azure API origin: $ORIGIN"
           echo "origin=$ORIGIN" >> "$GITHUB_OUTPUT"
 
-      - name: Pull latest API image, start stack, and verify local VM health
+      - name: Pull latest API image, start stack + nginx, and verify local VM health
         if: steps.guard.outputs.allow == 'true'
         run: |
           IMAGE="ghcr.io/${{ steps.meta.outputs.owner }}/nodues-api:latest"
@@ -96,7 +100,8 @@ jobs:
               fi
 
               if [ -d \"\$ROOT_DIR/.git\" ]; then
-                git -C \"\$ROOT_DIR\" pull --ff-only origin main || true
+                git -C \"\$ROOT_DIR\" fetch origin main
+                git -C \"\$ROOT_DIR\" reset --hard origin/main
               fi
 
               cd \"\$SERVER_DIR\"
@@ -108,6 +113,9 @@ jobs:
               else
                 docker compose up -d --build --remove-orphans
               fi
+
+              # Force-recreate nginx so upstream DNS resolves the freshly started api container IP
+              docker compose up -d --force-recreate --no-deps nginx
               docker image prune -f >/dev/null 2>&1 || true
 
               for i in \$(seq 1 24); do
@@ -119,7 +127,7 @@ jobs:
                 sleep 5
               done
               echo 'Local VM health check timed out!'
-              docker compose logs --tail=60 api
+              docker compose logs --tail=60 api nginx
               exit 1
             "
 
@@ -128,7 +136,7 @@ jobs:
         run: |
           TARGET="${{ steps.vm.outputs.origin }}/api/health"
           echo "Polling external Azure health endpoint: $TARGET"
-          for i in $(seq 1 18); do
+          for i in $(seq 1 24); do
             BODY=$(curl -fsS --max-time 8 "$TARGET" || true)
             if [ -n "$BODY" ]; then
               OK=$(echo "$BODY" | jq -r '(.success == true and .checks.db == "ok" and .data.provider == "azure") // false')
@@ -162,23 +170,25 @@ jobs:
               exit 0
             fi
             echo "Push attempt $attempt failed; rebasing on origin/main..."
-            git pull --rebase origin main
+            git pull --rebase --autostash origin main
           done
           exit 1
 
       - name: Verify live Vercel frontend routes to Azure
-        if: steps.guard.outputs.allow == 'true' && steps.push_cutover.outputs.changed == 'true'
+        if: steps.guard.outputs.allow == 'true'
         run: |
-          echo "Waiting for Vercel deployment on https://${FRONTEND_DOMAIN}/api/health to serve from Azure..."
+          echo "Verifying https://${FRONTEND_DOMAIN}/api/health serves from Azure..."
           for i in $(seq 1 36); do
             BODY=$(curl -fsSL --max-time 8 -H "Cache-Control: no-cache" "https://${FRONTEND_DOMAIN}/api/health?t=$(date +%s)" || true)
             PROVIDER=$(echo "$BODY" | jq -r '.data.provider // empty' 2>/dev/null || true)
             echo "Attempt $i/36: live provider=${PROVIDER:-unknown}"
             if [ "$PROVIDER" = "azure" ]; then
-              echo "Day Mode live on Azure!"
+              echo "Day Mode live on Azure (${{ steps.vm.outputs.origin }})!"
+              echo "### Day Mode Active" >> "$GITHUB_STEP_SUMMARY"
+              echo "Frontend \`https://${FRONTEND_DOMAIN}\` verified routing to Azure (\`${{ steps.vm.outputs.origin }}\`)." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             sleep 10
           done
-          echo "Vercel build is still rolling out or check Vercel dashboard; Azure VM is healthy and ready."
+          echo "::warning::Vercel did not confirm Azure routing within 360s; check Vercel project build logs."
           exit 0
