@@ -30,6 +30,19 @@ const Login = () => {
   const { user, login, studentLogin, handlePassChange } = useAuth();
   const navigate = useNavigate();
 
+  // Warm destination route bundles on interaction so transition after login is instant
+  const warmChunks = (tab) => {
+    if (tab === 'student') {
+      import('../student/Status');
+    } else {
+      import('../faculty/Pending');
+    }
+  };
+
+  useEffect(() => {
+    warmChunks(activeTab);
+  }, [activeTab]);
+
   // If already authenticated or restored from session, redirect immediately
   useEffect(() => {
     if (user && !loading) {
@@ -113,46 +126,41 @@ const Login = () => {
         exit={{ opacity: 0 }}
         className="relative min-h-[100svh] bg-[#fcfcfd] overflow-hidden flex items-center justify-center p-4"
       >
-        {/* Premium Background Layer */}
+        {/* Visually identical soft ambient background without mobile blur rasterization lag */}
         <div className="absolute inset-0 pointer-events-none">
-          <div 
-            className="absolute inset-0 opacity-[0.04] mix-blend-multiply" 
-            style={{ 
-              backgroundImage: `url('/assets/images/login-bg.png')`,
-              backgroundSize: 'cover',
-              backgroundPosition: 'center'
-            }} 
-          />
-          <div className="absolute inset-0 noise-bg opacity-[0.4]" />
           <div className="absolute -bottom-10 -right-10 sm:-bottom-24 sm:-right-24 select-none pointer-events-none">
             <h2 className="text-[45vw] sm:text-[24vw] font-black text-navy/[0.025] leading-none tracking-[-0.08em] uppercase">
               ARC
             </h2>
           </div>
-          <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] rounded-full bg-indigo-500/[0.03] blur-[120px]" />
-          <div className="absolute bottom-[10%] right-[10%] w-[35%] h-[35%] rounded-full bg-amber-400/[0.03] blur-[100px]" />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(circle at 10% 10%, rgba(99, 102, 241, 0.05) 0%, transparent 45%), radial-gradient(circle at 85% 85%, rgba(251, 191, 36, 0.05) 0%, transparent 40%)',
+            }}
+          />
           <div className="absolute inset-0 grid-overlay opacity-[0.08]" />
         </div>
 
         <MotionDiv
-          layout
           initial={{ opacity: 0, scale: 0.96, y: 20 }}
           animate={{ 
             opacity: 1, 
             scale: successFlash ? 1.02 : 1, 
             y: 0,
-            boxShadow: successFlash 
-              ? '0 0 0 12px rgba(16, 185, 129, 0.15), 0 64px 128px -32px rgba(0,0,0,0.15)' 
-              : '0 48px 96px -24px rgba(0,0,0,0.12)',
-            borderColor: successFlash ? 'rgba(16, 185, 129, 0.3)' : 'rgba(255, 255, 255, 0.8)'
           }}
           transition={{ 
-            duration: 0.25, 
+            duration: 0.2, 
             ease: [0.16, 1, 0.3, 1],
-            layout: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
-            scale: { type: 'spring', stiffness: 350, damping: 28 }
           }}
-          className="relative z-10 w-full max-w-md bg-white/80 backdrop-blur-3xl rounded-[2.5rem] border p-6 sm:p-10"
+          style={{
+            boxShadow: successFlash
+              ? '0 0 0 12px rgba(16, 185, 129, 0.15), 0 64px 128px -32px rgba(0,0,0,0.15)'
+              : '0 48px 96px -24px rgba(0,0,0,0.12)',
+            borderColor: successFlash ? 'rgba(16, 185, 129, 0.3)' : 'rgba(255, 255, 255, 0.8)',
+          }}
+          className="relative z-10 w-full max-w-md bg-white/90 sm:backdrop-blur-md rounded-[2.5rem] border p-6 sm:p-10"
         >
           <div className="text-center mb-6 min-h-[62px]">
             <h1 className="text-4xl sm:text-5xl font-brand text-navy leading-none tracking-tight">

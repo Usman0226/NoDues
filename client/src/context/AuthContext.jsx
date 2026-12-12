@@ -8,7 +8,7 @@ export const AuthContext = createContext(null);
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem('nds_token')));
 
   const fetchUser = async () => {
     const token = localStorage.getItem('nds_token');
@@ -122,17 +122,17 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const logout = async () => {
-    try {
-      await authService.logout();
-    } catch (error) {
-      console.warn('Logout request failed, clearing local state anyway',error);
-    } finally {
-      localStorage.removeItem('nds_token');
-      queryClient.clear();
-      setUser(null);
-      toast.success('Logged out successfully');
-    }
+  const logout = () => {
+    // Immediately clear client auth state for instant UI transition on mobile
+    localStorage.removeItem('nds_token');
+    queryClient.clear();
+    setUser(null);
+    toast.success('Logged out successfully');
+
+    // Clear HttpOnly cookie asynchronously without blocking UI navigation
+    authService.logout().catch((error) => {
+      console.warn('Background logout request failed', error);
+    });
   };
 
   return (

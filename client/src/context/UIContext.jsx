@@ -44,22 +44,29 @@ export const UIProvider = ({ children }) => {
     }
   }, [user]);
 
-  // Sync on mount or auth change
+  const isStaffUser = Boolean(user && user.role !== 'student');
+
+  // Sync on mount or auth change (staff only, slightly deferred so primary portal data wins first)
   React.useEffect(() => {
-    if (user) {
-      fetchTasks();
-      fetchNotifications();
-    } else {
-      setBackgroundTasks([]);
-      setNotifications([]);
+    if (isStaffUser) {
+      const timer = setTimeout(() => {
+        fetchTasks();
+        fetchNotifications();
+      }, 150);
+      return () => clearTimeout(timer);
+    }
+    setBackgroundTasks([]);
+    setNotifications([]);
+    if (!user) {
       setIsFeedbackOpen(false);
       setFeedbackContext(null);
     }
-  }, [fetchTasks, fetchNotifications, user]);
+    return undefined;
+  }, [fetchTasks, fetchNotifications, isStaffUser, user]);
 
-  // Polling for active tasks
+  // Polling for active tasks & staff notifications
   React.useEffect(() => {
-    const hasActiveTasks = backgroundTasks.some(t => t.status === 'processing');
+    const hasActiveTasks = isStaffUser && backgroundTasks.some(t => t.status === 'processing');
     
     if (hasActiveTasks && !pollIntervalRef.current) {
       pollIntervalRef.current = setInterval(fetchTasks, 3000);
@@ -68,10 +75,10 @@ export const UIProvider = ({ children }) => {
       pollIntervalRef.current = null;
     }
 
-    // Polling for notifications (less frequent)
-    if (user && !notifPollIntervalRef.current) {
+    // Polling for notifications (staff only, less frequent)
+    if (isStaffUser && !notifPollIntervalRef.current) {
       notifPollIntervalRef.current = setInterval(fetchNotifications, 15000);
-    } else if (!user && notifPollIntervalRef.current) {
+    } else if (!isStaffUser && notifPollIntervalRef.current) {
       clearInterval(notifPollIntervalRef.current);
       notifPollIntervalRef.current = null;
     }
@@ -90,7 +97,7 @@ export const UIProvider = ({ children }) => {
         notifPollIntervalRef.current = null;
       }
     };
-  }, [backgroundTasks, fetchTasks, fetchNotifications, user]);
+  }, [backgroundTasks, fetchTasks, fetchNotifications, isStaffUser, user]);
 
   const addBackgroundTask = useCallback((task) => {
     // Optimistically add task (will be overwritten by backend sync)

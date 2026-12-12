@@ -201,7 +201,8 @@ const Sidebar = ({ mobileOpen, onMobileClose }) => {
   const { sidebarCollapsed: collapsed, openFeedback } = useUI();
   const { user } = useAuth();
   const location = useLocation();
-  const { isEnabled: wizardEnabled } = useSetupWizardFlag();
+  const canSeeWizard = user?.role === ROLES.ADMIN || user?.role === ROLES.HOD;
+  const { isEnabled: wizardEnabled } = useSetupWizardFlag({ enabled: canSeeWizard });
   const navItems = useMemo(() => {
     const baseConfig = NAV_CONFIG[user?.role] || [];
     const hideAdminSetup = wizardEnabled === false;

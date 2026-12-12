@@ -5,7 +5,7 @@ import { getWizardStatus } from '../api/wizard';
  * Hook to retrieve feature flag status for the setup wizard.
  * Cached for 10 seconds to respect FR-F5 (TTL <= 10s).
  */
-export const useSetupWizardFlag = () => {
+export const useSetupWizardFlag = ({ enabled = true } = {}) => {
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['featureFlag', 'setup_wizard_enabled'],
     queryFn: async () => {
@@ -18,8 +18,9 @@ export const useSetupWizardFlag = () => {
         return true;
       }
     },
+    enabled,
     staleTime: 5000,
-    refetchInterval: 10000,
+    refetchInterval: enabled ? 10000 : false,
   });
 
   return {

@@ -30,39 +30,39 @@ import ScrollToTop from './components/ui/ScrollToTop';
 import FeedbackButton from './components/ui/FeedbackButton';
 
 import Login from './pages/auth/Login';
-import ChangePassword from './pages/auth/ChangePassword';
+const ChangePassword = React.lazy(() => import('./pages/auth/ChangePassword'));
 import ForcedChangePasswordModal from './components/auth/ForcedChangePasswordModal';
 
-import AdminDashboard from './pages/admin/Dashboard';
-import Departments from './pages/admin/Departments';
-import DepartmentClasses from './pages/admin/DepartmentClasses';
-import ClassDetail from './pages/admin/ClassDetail';
-import FacultyList from './pages/admin/FacultyList';
-import StudentList from './pages/admin/StudentList';
-import BatchView from './pages/admin/BatchView';
-import BatchStudentDetail from './pages/admin/BatchStudentDetail';
-import Subjects from './pages/admin/Subjects';
-import Batches from './pages/admin/Batches';
-import EmailMonitor from './pages/admin/EmailMonitor';
-import SystemHealth from './pages/admin/SystemHealth';
-import CoCurricular from './pages/admin/CoCurricular';
-import FeedbackReview from './pages/admin/FeedbackReview';
+const AdminDashboard = React.lazy(() => import('./pages/admin/Dashboard'));
+const Departments = React.lazy(() => import('./pages/admin/Departments'));
+const DepartmentClasses = React.lazy(() => import('./pages/admin/DepartmentClasses'));
+const ClassDetail = React.lazy(() => import('./pages/admin/ClassDetail'));
+const FacultyList = React.lazy(() => import('./pages/admin/FacultyList'));
+const StudentList = React.lazy(() => import('./pages/admin/StudentList'));
+const BatchView = React.lazy(() => import('./pages/admin/BatchView'));
+const BatchStudentDetail = React.lazy(() => import('./pages/admin/BatchStudentDetail'));
+const Subjects = React.lazy(() => import('./pages/admin/Subjects'));
+const Batches = React.lazy(() => import('./pages/admin/Batches'));
+const EmailMonitor = React.lazy(() => import('./pages/admin/EmailMonitor'));
+const SystemHealth = React.lazy(() => import('./pages/admin/SystemHealth'));
+const CoCurricular = React.lazy(() => import('./pages/admin/CoCurricular'));
+const FeedbackReview = React.lazy(() => import('./pages/admin/FeedbackReview'));
 
 const SetupWizard = React.lazy(() => import('./pages/admin/SetupWizard'));
 
-import HodDashboard from './pages/hod/Dashboard';
-import Dues from './pages/hod/Dues';
-import Overrides from './pages/hod/Overrides';
+const HodDashboard = React.lazy(() => import('./pages/hod/Dashboard'));
+const Dues = React.lazy(() => import('./pages/hod/Dues'));
+const Overrides = React.lazy(() => import('./pages/hod/Overrides'));
 
-import FacultyDashboard from './pages/faculty/Dashboard';
-import MyClasses from './pages/faculty/MyClasses';
-import HodMyClasses from './pages/hod/MyClasses';
-import Pending from './pages/faculty/Pending';
-import FacultyHistory from './pages/faculty/History';
-import Mentoring from './pages/faculty/Mentoring';
+const FacultyDashboard = React.lazy(() => import('./pages/faculty/Dashboard'));
+const MyClasses = React.lazy(() => import('./pages/faculty/MyClasses'));
+const HodMyClasses = React.lazy(() => import('./pages/hod/MyClasses'));
+const Pending = React.lazy(() => import('./pages/faculty/Pending'));
+const FacultyHistory = React.lazy(() => import('./pages/faculty/History'));
+const Mentoring = React.lazy(() => import('./pages/faculty/Mentoring'));
 
-import StudentStatus from './pages/student/Status';
-import StudentHistory from './pages/student/History';
+const StudentStatus = React.lazy(() => import('./pages/student/Status'));
+const StudentHistory = React.lazy(() => import('./pages/student/History'));
 
 const AppLayout = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -78,7 +78,9 @@ const AppLayout = () => {
         <Navbar onMenuToggle={() => setMobileOpen(true)} />
         <div id="main-content-viewport" className="flex-1 overflow-y-auto overflow-x-hidden">
           {!isLocked ? (
-            <Outlet />
+            <React.Suspense fallback={<PageSpinner message="Loading..." />}>
+              <Outlet />
+            </React.Suspense>
           ) : (
             <div className="h-full w-full flex items-center justify-center p-8 select-none pointer-events-none">
               <div className="text-center space-y-4 opacity-10">
@@ -114,7 +116,9 @@ const StudentLayout = () => (
     <main className="flex-1 flex flex-col relative z-10">
       <div className="max-w-7xl mx-auto w-full flex-1 flex flex-col">
         <div className="flex-1 flex flex-col">
-          <Outlet />
+          <React.Suspense fallback={<PageSpinner message="Loading..." />}>
+            <Outlet />
+          </React.Suspense>
         </div>
         
         <footer className="py-5 sm:py-6 px-4 border-t border-navy/5 mt-auto shrink-0">
