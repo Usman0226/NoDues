@@ -15,7 +15,7 @@ import {
 import { PDFParse } from 'pdf-parse';
 import logger from '../utils/logger.js';
 import { invalidateEntityCache } from '../utils/cacheHooks.js';
-import { syncClassSubjectMappings } from '../utils/batchSync.js';
+import { syncClassSubjectMappings, bulkSyncClassTeacherUpdate } from '../utils/batchSync.js';
 import {
   findActiveMatchingClass,
   withClassLock,
@@ -644,6 +644,9 @@ export async function commitTimetable(req, res, next) {
 
     await targetClass.save();
     await syncClassSubjectMappings(targetClass._id, beforeSubjects, targetClass.subjectAssignments);
+    if (classTeacherId !== undefined || className) {
+      await bulkSyncClassTeacherUpdate(targetClass._id, targetClass.classTeacherId || null, null);
+    }
     if (targetClass.classTeacherId) {
       await targetClass.populate('classTeacherId', 'name email employeeId');
     }

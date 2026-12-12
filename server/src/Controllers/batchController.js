@@ -15,7 +15,8 @@ import Task from '../models/Task.js';
 import CoCurricularType from '../models/CoCurricularType.js';
 import { startSafeTransaction, commitSafeTransaction, abortSafeTransaction, getSessionOptions } from '../utils/safeTransaction.js';
 import { createNotification } from './notification.controller.js';
-import { generateStudentSnapshotData } from '../utils/batchSync.js';
+import { generateStudentSnapshotData, reconcileAllActiveBatches, reconcileBatch } from '../utils/batchSync.js';
+import { enqueueAndRunSync, getSyncOutboxStatus } from '../services/syncOutbox.js';
 
 // ── GET /api/batch ────────────────────────────────────────────────────────────
 export const getBatches = async (req, res, next) => {
@@ -1103,5 +1104,73 @@ export const bulkCloseBatches = async (req, res, next) => {
     next(err);
   } finally {
     session.endSession();
+  }
+};
+
+// ── POST /api/batch/sync ──────────────────────────────────────────────────────
+export const syncActiveBatches = async (req, res, next) => {
+  try {
+    const { batchId } = req.body || {};
+    const deptScope =
+      req.user.role === 'hod' || req.user.role === 'ao' ? req.user.departmentId : null;
+
+    if (batchId) {
+      if (!mongoose.Types.ObjectId.isValid(batchId)) {
+        return next(new ErrorResponse('Invalid batchId', 400, 'VAL_001'));
+      }
+      const batch = await NodueBatch.findById(batchId).select('departmentId status').lean();
+      if (!batch) {
+        return next(new ErrorResponse('Batch not found', 404, 'NOT_FOUND'));
+      }
+      if (deptScope && batch.departmentId?.toString() !== deptScope.toString()) {
+        return next(new ErrorResponse('Access denied for this department scope', 403, 'AUTH_DEPARTMENT_SCOPE'));
+      }
+      if (batch.status !== 'active') {
+        return next(new ErrorResponse('Closed batches are immutable and cannot be synced', 400, 'BATCH_CLOSED'));
+      }
+
+      const result = await enqueueAndRunSync({
+        scope: 'batch',
+        targetId: batchId,
+        reason: 'MANUAL_BATCH_SYNC',
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: result || (await reconcileBatch(batchId, { reason: 'MANUAL_BATCH_SYNC' })),
+      });
+    }
+
+    const summary = await enqueueAndRunSync({
+      scope: deptScope ? 'department' : 'all',
+      targetId: deptScope ? deptScope.toString() : 'all',
+      reason: 'MANUAL_ADMIN_SYNC',
+      payload: deptScope ? { departmentId: deptScope.toString() } : {},
+    });
+
+    return res.status(200).json({
+      success: true,
+      data:
+        summary ||
+        (await reconcileAllActiveBatches({
+          departmentId: deptScope,
+          reason: 'MANUAL_ADMIN_SYNC',
+        })),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// ── GET /api/batch/sync/status ────────────────────────────────────────────────
+export const getSyncStatus = async (req, res, next) => {
+  try {
+    const status = await getSyncOutboxStatus();
+    return res.status(200).json({
+      success: true,
+      data: status,
+    });
+  } catch (err) {
+    next(err);
   }
 };

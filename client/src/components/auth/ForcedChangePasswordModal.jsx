@@ -14,6 +14,7 @@ const ForcedChangePasswordModal = () => {
   const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [formError, setFormError] = useState('');
   const [loading, setLoading] = useState(false);
 
   // Only show if user is logged in and needs password change
@@ -24,21 +25,30 @@ const ForcedChangePasswordModal = () => {
     if (loading) return;
 
     if (!current || !newPwd || !confirm) {
-      return toast.error('All fields are required');
+      const msg = 'All password fields are required';
+      setFormError(msg);
+      return toast.error(msg);
     }
 
     if (newPwd !== confirm) {
-      return toast.error('New passwords do not match');
+      const msg = 'New passwords do not match';
+      setFormError(msg);
+      return toast.error(msg);
     }
 
     if (newPwd.length < 8) {
-      return toast.error('Password must be at least 8 characters');
+      const msg = 'Password must be at least 8 characters';
+      setFormError(msg);
+      return toast.error(msg);
     }
 
     if (newPwd === current) {
-      return toast.error('New password must differ from current password');
+      const msg = 'New password must differ from current password';
+      setFormError(msg);
+      return toast.error(msg);
     }
 
+    setFormError('');
     setLoading(true);
     try {
       const res = await changePassword({
@@ -67,7 +77,9 @@ const ForcedChangePasswordModal = () => {
         icon: <ShieldCheck size={18} className="text-emerald-600" />
       });
     } catch (err) {
-      toast.error(err?.message || 'Failed to update password');
+      const msg = err?.message || 'Failed to update password';
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -95,7 +107,15 @@ const ForcedChangePasswordModal = () => {
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5">
+        <form onSubmit={handleSubmit} noValidate className="space-y-5">
+          {formError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700"
+            >
+              {formError}
+            </div>
+          )}
           <div className="space-y-4">
             <div>
               <label className="block text-[10px] uppercase tracking-[0.24em] font-black text-zinc-500 mb-2">Current Temporary Password</label>

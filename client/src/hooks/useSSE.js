@@ -16,7 +16,6 @@ const useSSE = (url, onMessage, eventNames = []) => {
   const connect = useCallback(() => {
     if (!url) return;
 
-    console.log(`[SSE] Connecting to ${url}...`);
     sourceRef.current?.close();
     sourceRef.current = null;
 
@@ -26,14 +25,12 @@ const useSSE = (url, onMessage, eventNames = []) => {
     const handleEvent = (event) => {
       try {
         const data = JSON.parse(event.data);
-        console.debug(`[SSE] ${event.type} received:`, data);
         onMessageRef.current?.({ 
           event: event.type, 
           data: data,
           ts: Date.now()
         });
       } catch {
-        console.debug(`[SSE] ${event.type} raw received:`, event.data);
         onMessageRef.current?.({ 
           event: event.type, 
           data: event.data,
@@ -43,7 +40,6 @@ const useSSE = (url, onMessage, eventNames = []) => {
     };
 
     source.onopen = () => {
-      console.log(`[SSE] Connected to ${url}`);
       retryCountRef.current = 0; 
     };
 
@@ -58,8 +54,7 @@ const useSSE = (url, onMessage, eventNames = []) => {
       });
     }
 
-    source.onerror = (err) => {
-      console.error('[SSE] Connection error:', err);
+    source.onerror = () => {
       source.close();
       sourceRef.current = null;
       
@@ -67,7 +62,6 @@ const useSSE = (url, onMessage, eventNames = []) => {
       const delay = Math.min(Math.pow(2, retryCountRef.current) * 1000, 30000);
       retryCountRef.current++;
       
-      console.log(`[SSE] Retrying in ${delay}ms... (Attempt ${retryCountRef.current})`);
       retryTimerRef.current = setTimeout(() => connectRef.current?.(), delay);
     };
   }, [url, serializedEventNames]); // Re-connect if URL or event list changes

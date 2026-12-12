@@ -47,7 +47,7 @@ export const useApi = (apiFunc, options = {}) => {
         currentOptions.onSuccess?.(result);
         return result;
       } catch (err) {
-        const errorMessage = err?.response?.data?.error?.message || err.message || 'Something went wrong';
+        const errorMessage = err?.message || 'Something went wrong';
         if (!currentOptions.silent) {
           toast.error(errorMessage);
         }
@@ -85,7 +85,7 @@ export const useApi = (apiFunc, options = {}) => {
         const { data: refetchedData } = await refetch();
         return refetchedData;
       } catch (err) {
-        const errorMessage = err?.response?.data?.error?.message || err.message || 'Something went wrong';
+        const errorMessage = err?.message || 'Something went wrong';
         if (!currentOptions.silent) {
           toast.error(errorMessage);
         }
@@ -111,7 +111,7 @@ export const useApi = (apiFunc, options = {}) => {
     loading: isLoading || manualLoading,
     isFetching: isFetching || manualLoading,
     refreshing: isFetching || manualLoading,
-    error: error ? error?.response?.data?.error?.message || error.message : null,
+    error: error ? error.message || 'Something went wrong' : null,
     request,
     setData,
   };

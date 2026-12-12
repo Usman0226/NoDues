@@ -11,3 +11,6 @@ export const addStudentToBatch = (batchId, data) => api.post(`/batch/${batchId}/
 export const removeFacultyFromBatch = (batchId, facultyId) => api.delete(`/batch/${batchId}/faculty/${facultyId}`);
 
 export const bulkCloseBatches = (ids) => api.post('/batch/bulk-close', { ids });
+export const syncActiveBatches = (batchId = null) =>
+  api.post('/batch/sync', batchId ? { batchId } : {});
+export const getSyncStatus = () => api.get('/batch/sync/status');

@@ -171,19 +171,29 @@ const Table = ({
   const totalPages = pagination ? Math.ceil(pagination.total / pagination.limit) : 0;
 
   return (
-    <div className="surface-panel overflow-hidden relative flex flex-col">
+    <div className="surface-panel relative flex flex-col">
       {(searchable || showCount) && (
-        <div className="p-4 sm:p-5 border-b border-muted bg-gradient-to-r from-white to-zinc-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="sticky top-0 z-30 rounded-t-2xl p-3.5 sm:p-4 border-b border-indigo-200/70 bg-slate-50/95 backdrop-blur-md shadow-[0_6px_18px_-6px_rgba(30,41,59,0.12)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           {searchable && (
-            <div className="relative w-full sm:max-w-md">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground/70" />
+            <div className="relative w-full sm:max-w-md group">
+              <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-indigo-600 group-focus-within:text-indigo-700 transition-colors pointer-events-none" />
                 <input
                   id={searchId}
                   value={onSearchChange ? searchValue : filter}
                   onChange={(e) => onSearchChange ? onSearchChange(e.target.value) : setFilter(e.target.value)}
                   placeholder={searchPlaceholder}
-                  className="w-full pl-9 pr-4 py-2.5 text-xs sm:text-sm rounded-full border border-zinc-200 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-200 focus:border-indigo-300 transition-all font-semibold" 
+                  className="w-full h-11 pl-10 pr-9 text-xs sm:text-sm rounded-full border-2 border-indigo-200/90 bg-white text-navy placeholder:text-slate-500 shadow-xs hover:border-indigo-300 focus:outline-none focus:border-indigo-600 focus:ring-4 focus:ring-indigo-500/15 transition-all font-semibold" 
                 />
+                {(onSearchChange ? searchValue : filter) && (
+                  <button
+                    type="button"
+                    onClick={() => (onSearchChange ? onSearchChange('') : setFilter(''))}
+                    aria-label="Clear search"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-slate-400 hover:text-navy hover:bg-slate-100 transition-colors cursor-pointer"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
             </div>
           )}
           
@@ -283,7 +293,7 @@ const Table = ({
         document.body
       )}
 
-      <div className="overflow-x-auto" aria-busy={loading}>
+      <div className={`overflow-x-auto ${searchable || showCount ? '' : 'rounded-t-2xl'} ${pagination && pagination.total > 0 ? '' : 'rounded-b-2xl'}`} aria-busy={loading}>
         <table className={`w-full text-sm ${fixedLayout ? 'table-fixed' : ''}`}>
           <thead>
             <tr className="bg-zinc-50 sticky top-0 z-10 border-b border-zinc-200">
@@ -364,7 +374,7 @@ const Table = ({
 
       {/* Pagination Footer */}
       {pagination && pagination.total > 0 && (
-        <div className="p-4 sm:p-5 border-t border-muted bg-zinc-50/30 flex flex-col sm:flex-row items-center justify-between gap-4 sticky bottom-0 z-20 backdrop-blur-sm">
+        <div className="p-4 sm:p-5 border-t border-muted bg-zinc-50/90 rounded-b-2xl flex flex-col sm:flex-row items-center justify-between gap-4 sticky bottom-0 z-20 backdrop-blur-sm">
           <div className="flex items-center gap-4">
              <div className="flex items-center gap-1.5">
                <span className="text-[10px] font-black uppercase tracking-widest text-zinc-400">View</span>

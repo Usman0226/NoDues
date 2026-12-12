@@ -37,6 +37,7 @@ const CoCurricular = () => {
   const [assignMentorsResult, setAssignMentorsResult] = useState(null);
   const [selectedItem, setSelectedItem] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
   const [assigningMentors, setAssigningMentors] = useState(false);
   const [assignMode, setAssignMode] = useState('per_mentor'); // 'per_mentor' | 'single_faculty'
   const [assignFacultyId, setAssignFacultyId] = useState('');
@@ -118,36 +119,49 @@ const CoCurricular = () => {
   };
 
   const validateForm = () => {
-    if (!formData.name || !formData.code || (!isAdmin && !user?.departmentId) || (isAdmin && !formData.departmentId)) {
-      toast.error('Basic details and department are required');
+    if (!formData.name.trim() || !formData.code.trim() || (!isAdmin && !user?.departmentId) || (isAdmin && !formData.departmentId)) {
+      const msg = 'Item Title, Code, and Department are required.';
+      setFormError(msg);
+      toast.error(msg);
       return false;
     }
     if (!formData.requiresMentorApproval && !formData.requiresClassTeacherApproval && !formData.coordinatorId) {
-      toast.error('Please select a Designated Coordinator');
+      const msg = 'Please select a Designated Coordinator for Single Coordinator routing.';
+      setFormError(msg);
+      toast.error(msg);
       return false;
     }
     if (!formData.applicableYears || formData.applicableYears.length === 0) {
-      toast.error('Please select at least one applicable year');
+      const msg = 'Please select at least one applicable academic year.';
+      setFormError(msg);
+      toast.error(msg);
       return false;
     }
-    if (formData.fields.length > 0 && formData.fields.some(f => !f.label)) {
-      toast.error('All form fields must have a label');
+    if (formData.fields.length > 0 && formData.fields.some(f => !f.label?.trim())) {
+      const msg = 'Every submission form field must have a label.';
+      setFormError(msg);
+      toast.error(msg);
       return false;
     }
+    setFormError('');
     return true;
   };
 
-  const handleCreate = async () => {
+  const handleCreate = async (e) => {
+    e?.preventDefault();
     if (!validateForm()) return;
     setSubmitting(true);
     try {
       // Map labels to keys for the backend
       const payload = {
         ...formData,
+        name: formData.name.trim(),
+        code: formData.code.trim(),
         departmentId: isAdmin ? formData.departmentId : user?.departmentId,
         fields: formData.fields.map(f => ({
           ...f,
-          key: f.label.toLowerCase().replace(/[^a-z0-9]/g, '_')
+          label: f.label.trim(),
+          key: f.label.trim().toLowerCase().replace(/[^a-z0-9]/g, '_')
         }))
       };
       await createCoCurricularType(payload);
@@ -156,13 +170,16 @@ const CoCurricular = () => {
       fetchItems({ page, limit, search: debouncedSearch, includeInactive: includeInactive || undefined });
       resetForm();
     } catch (err) {
-      toast.error(err?.message || 'Failed to create item');
+      const msg = err?.message || 'Failed to create item';
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleEditClick = (item) => {
+    setFormError('');
     setSelectedItem(item);
     setFormData({
       name: item.name,
@@ -211,10 +228,10 @@ const CoCurricular = () => {
         ...(assignMode === 'single_faculty' ? { facultyId: assignFacultyId } : {})
       };
       const res = await assignCoCurricularToMentors(selectedItem._id, payload);
-      setAssignMentorsResult(res?.data?.data || res?.data || null);
+      setAssignMentorsResult(res?.data || null);
       toast.success('Clearance approvals assigned successfully');
     } catch (err) {
-      const msg = err?.response?.data?.error || err?.message || 'Failed to assign mentors';
+      const msg = err?.message || 'Failed to assign mentors';
       toast.error(msg);
       setShowAssignMentors(false);
     } finally {
@@ -222,15 +239,19 @@ const CoCurricular = () => {
     }
   };
 
-  const handleEditSubmit = async () => {
+  const handleEditSubmit = async (e) => {
+    e?.preventDefault();
     if (!validateForm()) return;
     setSubmitting(true);
     try {
       const payload = {
         ...formData,
+        name: formData.name.trim(),
+        code: formData.code.trim(),
         fields: formData.fields.map(f => ({
           ...f,
-          key: f.label.toLowerCase().replace(/[^a-z0-9]/g, '_')
+          label: f.label.trim(),
+          key: f.label.trim().toLowerCase().replace(/[^a-z0-9]/g, '_')
         }))
       };
       await updateCoCurricularType(selectedItem._id, payload);
@@ -238,7 +259,9 @@ const CoCurricular = () => {
       setShowEdit(false);
       fetchItems({ page, limit, search: debouncedSearch, includeInactive: includeInactive || undefined });
     } catch (err) {
-      toast.error(err?.message || 'Failed to update item');
+      const msg = err?.message || 'Failed to update item';
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -424,20 +447,28 @@ const CoCurricular = () => {
       {(showCreate || showEdit) && (
         <Modal 
           isOpen={showCreate || showEdit} 
-          title={showCreate ? "Configure co-curricular  " : "Update Template"} 
-          onClose={() => { setShowCreate(false); setShowEdit(false); }}
+          title={showCreate ? "Add Co-Curricular Item" : "Edit Co-Curricular Item"} 
+          onClose={() => { setShowCreate(false); setShowEdit(false); setFormError(''); }}
           className="max-w-2xl"
+          preventClose={submitting}
         >
-          <div className="space-y-6">
-            <div className="grid grid-cols-2 gap-5">
+          <form onSubmit={showCreate ? handleCreate : handleEditSubmit} noValidate className="space-y-6">
+            {formError && (
+              <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-start gap-2">
+                <AlertCircle size={15} className="shrink-0 mt-0.5 text-red-500" />
+                <span>{formError}</span>
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
               <div>
-                <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Internal Code</label>
+                <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Item Code <span className="text-red-500">*</span></label>
                 <input 
                   type="text" 
                   value={formData.code}
                   onChange={e => setFormData({...formData, code: e.target.value.toUpperCase()})}
                   className="w-full h-11 px-4 rounded-xl border border-muted bg-offwhite/50 text-sm focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all font-mono" 
                   placeholder="EX: INTERN-2024" 
+                  required
                 />
               </div>
               {isAdmin && (
@@ -492,8 +523,8 @@ const CoCurricular = () => {
             </div>
 
             <div>
-              <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-4">Applicable Academic Years</label>
-              <div className="flex gap-4">
+              <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-4">Applicable Academic Years <span className="text-red-500">*</span></label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {[1, 2, 3, 4].map(year => (
                   <label key={year} className={`flex-1 flex items-center justify-center py-3 rounded-xl border cursor-pointer transition-all ${
                     formData.applicableYears.includes(year) 
@@ -518,9 +549,9 @@ const CoCurricular = () => {
             </div>
 
             <div className="bg-navy/5 border border-navy/10 rounded-xl p-4 space-y-4">
-              <label className="block text-[10px] uppercase tracking-widest font-black text-navy">Approval </label>
+              <label className="block text-[10px] uppercase tracking-widest font-black text-navy">Approval Routing</label>
               
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <label className={`flex flex-col p-3 rounded-xl border cursor-pointer transition-colors ${formData.requiresMentorApproval && !formData.requiresClassTeacherApproval ? 'bg-white border-navy shadow-sm' : 'bg-white/50 border-muted hover:border-navy/30'}`}>
                   <div className="flex items-center gap-2 mb-1">
                     <input 
@@ -629,17 +660,18 @@ const CoCurricular = () => {
                </div>
             </div>
 
-            <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => { setShowCreate(false); setShowEdit(false); }}>Discard</Button>
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button type="button" variant="ghost" onClick={() => { setShowCreate(false); setShowEdit(false); setFormError(''); }} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
               <Button 
+                type="submit"
                 variant="primary" 
-                onClick={showCreate ? handleCreate : handleEditSubmit} 
                 loading={submitting}
+                className="w-full sm:w-auto"
               >
-                {showCreate ? 'Create' : 'Save Changes'}
+                {showCreate ? 'Create Item' : 'Save Changes'}
               </Button>
             </div>
-          </div>
+          </form>
         </Modal>
       )}
 
@@ -656,12 +688,11 @@ const CoCurricular = () => {
 
       <ConfirmModal
         isOpen={showDelete}
-
         onClose={() => setShowDelete(false)}
         onConfirm={handleDeleteConfirm}
-        title="Purge Co-Curricular Item"
-        description={`Eliminating '${selectedItem?.name}' will remove it from future clearance cycles. Existing records will be archived.`}
-        confirmText="Confirm Purge"
+        title="Archive Co-Curricular Item"
+        description={`Archiving '${selectedItem?.name}' will exclude it from future clearance cycles while keeping existing records intact.`}
+        confirmText="Archive Item"
         isDestructive={true}
         loading={submitting}
       />
@@ -757,13 +788,13 @@ const CoCurricular = () => {
                 </div>
 
                 
-                <div className="flex justify-end gap-3 pt-2">
-                  <Button variant="ghost" onClick={() => setShowAssignMentors(false)}>Cancel</Button>
+                <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-2">
+                  <Button variant="ghost" onClick={() => setShowAssignMentors(false)} disabled={assigningMentors} className="w-full sm:w-auto">Cancel</Button>
                   <Button
                     variant="primary"
                     onClick={handleAssignMentorsConfirm}
                     loading={assigningMentors}
-                    className="gap-2"
+                    className="gap-2 w-full sm:w-auto"
                   >
                     <Users size={14} /> Assign Approvals
                   </Button>

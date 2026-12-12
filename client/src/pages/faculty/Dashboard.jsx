@@ -256,7 +256,7 @@ const FacultyDashboard = () => {
             onClick={() => navigate('/faculty/mentoring')}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-zinc-200 text-zinc-600 hover:text-indigo-600 hover:border-indigo-100 transition-all text-[10px] font-black uppercase tracking-wider"
           >
-            <UserCheck size={13} /> Mentoring Portal
+            <UserCheck size={13} /> Mentoring Tab
           </button>
           <button 
             onClick={() => navigate('/faculty/history')}
@@ -346,7 +346,7 @@ const FacultyDashboard = () => {
                   </Button>
                 ) : (
                   <Button
-                    variant="outline"
+                    variant="secondary"
                     className="w-full md:w-auto px-6 h-12 font-black text-[10px] uppercase tracking-[0.2em] border-zinc-200 text-navy hover:bg-zinc-50 transition-all"
                     onClick={() => navigate('/faculty/pending', { state: { from: 'faculty-dashboard' } })}
                   >

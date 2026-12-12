@@ -9,6 +9,9 @@ import {
   getEmailLogs,
   runEmailDiag,
   sendEmailTest,
+  getEmailOutbox,
+  retryEmailOutboxItem,
+  retryAllEmailOutbox,
   forgotPassword,
 } from '../Controllers/authController.js';
 import { protect } from '../middlewares/auth.js';
@@ -38,5 +41,8 @@ router.get('/diag/status', protect, RoleGuard(['admin']), getEmailStats);
 router.get('/diag/logs', protect, RoleGuard(['admin']), getEmailLogs);
 router.post('/diag/test', protect, RoleGuard(['admin']), runEmailDiag);
 router.post('/diag/send-test', protect, RoleGuard(['admin']), sendEmailTest);
+router.get('/diag/outbox', protect, RoleGuard(['admin']), getEmailOutbox);
+router.post('/diag/outbox/retry-all', protect, RoleGuard(['admin']), retryAllEmailOutbox);
+router.post('/diag/outbox/:id/retry', protect, RoleGuard(['admin']), retryEmailOutboxItem);
 
 export default router;

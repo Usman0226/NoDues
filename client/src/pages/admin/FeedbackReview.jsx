@@ -529,7 +529,7 @@ const FeedbackReview = () => {
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 text-xs bg-white rounded-xl border border-zinc-100 p-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-white rounded-xl border border-zinc-100 p-4">
               <div>
                 <p className="text-[10px] font-black uppercase tracking-wider text-zinc-400">Submitted By</p>
                 <p className="font-bold text-navy mt-0.5">{detailFeedback.submittedBy?.name || 'Unknown'}</p>
@@ -541,12 +541,12 @@ const FeedbackReview = () => {
                 <p className="text-[10px] font-black uppercase tracking-wider text-zinc-400">Timestamp</p>
                 <p className="font-bold text-navy mt-0.5">{formatDate(detailFeedback.createdAt, true)}</p>
               </div>
-              <div className="col-span-2">
+              <div className="sm:col-span-2">
                 <p className="text-[10px] font-black uppercase tracking-wider text-zinc-400">Page Path</p>
                 <p className="font-mono text-zinc-700 mt-0.5 break-all">{detailFeedback.page}</p>
               </div>
               {detailFeedback.userAgent && (
-                <div className="col-span-2">
+                <div className="sm:col-span-2">
                   <p className="text-[10px] font-black uppercase tracking-wider text-zinc-400">Device / Browser</p>
                   <p className="text-[11px] text-zinc-500 mt-0.5 break-all">{detailFeedback.userAgent}</p>
                 </div>

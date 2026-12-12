@@ -3,6 +3,7 @@ import Class from '../models/Class.js';
 import ErrorResponse from '../utils/errorResponse.js';
 import cache from '../config/cache.js';
 import logger from '../utils/logger.js';
+import { enqueueAndRunSync } from '../services/syncOutbox.js';
 
 const SUBJECTS_TTL = 120; 
 
@@ -143,6 +144,19 @@ export const updateSubject = async (req, res, next) => {
 
     await subject.save();
 
+    if (name !== undefined || code !== undefined || isElective !== undefined) {
+      await enqueueAndRunSync({
+        scope: 'subject',
+        targetId: id,
+        reason: 'SUBJECT_UPDATED',
+        payload: {
+          name: subject.name,
+          code: subject.code,
+          isElective: subject.isElective,
+        },
+      });
+    }
+
     // Cache invalidated automatically by Mongoose subject save hook
 
     logger.info('subject_updated', {
@@ -178,6 +192,13 @@ export const deleteSubject = async (req, res, next) => {
 
     subject.isActive = false;
     await subject.save();
+
+    await enqueueAndRunSync({
+      scope: 'subject',
+      targetId: id,
+      reason: 'SUBJECT_DEACTIVATED',
+      payload: { isActive: false },
+    });
 
     // Cache invalidated automatically by Mongoose subject save hook
 
@@ -267,6 +288,17 @@ export const bulkDeleteSubjects = async (req, res, next) => {
       { _id: { $in: ids }, isActive: true },
       { isActive: false }
     );
+
+    if (result.modifiedCount > 0) {
+      for (const sid of ids) {
+        await enqueueAndRunSync({
+          scope: 'subject',
+          targetId: sid,
+          reason: 'SUBJECT_BULK_DEACTIVATED',
+          payload: { isActive: false },
+        });
+      }
+    }
 
     // Cache invalidated automatically by Mongoose subject hooks
 

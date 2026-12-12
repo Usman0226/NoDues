@@ -5,7 +5,7 @@ import { X } from 'lucide-react';
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-const Modal = ({ isOpen, onClose, title, children, footer, size = 'sm', preventClose = false, bodyClassName = '' }) => {
+const Modal = ({ isOpen, onClose, title, children, footer, size = 'sm', preventClose = false, bodyClassName = '', className = '' }) => {
   const sizes = { 
     sm: 'max-w-md', 
     md: 'max-w-lg', 
@@ -107,8 +107,10 @@ const Modal = ({ isOpen, onClose, title, children, footer, size = 'sm', preventC
     }
   };
 
+  const hasExplicitOverflow = /(?:^|\s)overflow-(?:hidden|y-auto|y-scroll)\b/.test(bodyClassName);
+
   return createPortal(
-    <div className="fixed inset-0 z-[1000] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[1000] flex items-center justify-center p-2 sm:p-4">
       <div 
         className={`absolute inset-0 bg-slate-950/${preventClose ? '95' : '60'} backdrop-blur-${preventClose ? 'md' : 'sm'} transition-all duration-300`} 
         onClick={handleBackdropClick} 
@@ -116,21 +118,21 @@ const Modal = ({ isOpen, onClose, title, children, footer, size = 'sm', preventC
       />
       <div
         ref={panelRef}
-        className={`relative w-full ${sizes[size] || size} ${size === '4xl' ? 'h-[88vh] max-h-[860px] min-h-[520px]' : 'max-h-[92vh]'} flex flex-col overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-[0_24px_80px_rgba(30,41,59,0.22)] ${preventClose ? 'scale-100' : 'fade-up'}`}
+        className={`relative w-full ${sizes[size] || size} ${size === '4xl' ? 'max-h-[92dvh] lg:h-[88dvh] lg:max-h-[860px] lg:min-h-[520px]' : 'max-h-[92dvh]'} flex flex-col overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-[0_24px_80px_rgba(30,41,59,0.22)] ${preventClose ? 'scale-100' : 'fade-up'} ${className}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleDomId}
       >
         {title && (
-          <div className="flex-shrink-0 flex items-center justify-between px-6 py-4 border-b border-zinc-200 bg-gradient-to-r from-white to-indigo-50/40">
-            <h3 id={titleDomId} className="text-lg font-black tracking-tight text-navy">
+          <div className="flex-shrink-0 flex items-center justify-between gap-2 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-zinc-200 bg-gradient-to-r from-white to-indigo-50/40">
+            <h3 id={titleDomId} className="text-base sm:text-lg font-black tracking-tight text-navy min-w-0 truncate">
               {title}
             </h3>
             {!preventClose && (
               <button
                 type="button"
                 onClick={onClose}
-                className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full hover:bg-zinc-100 transition-colors text-zinc-500 hover:text-zinc-900 sm:min-h-0 sm:min-w-0 sm:p-2"
+                className="min-h-10 min-w-10 shrink-0 inline-flex items-center justify-center rounded-full hover:bg-zinc-100 transition-colors text-zinc-500 hover:text-zinc-900 sm:min-h-0 sm:min-w-0 sm:p-2"
                 aria-label="Close"
               >
                 <X size={18} />
@@ -138,11 +140,11 @@ const Modal = ({ isOpen, onClose, title, children, footer, size = 'sm', preventC
             )}
           </div>
         )}
-        <div className={`flex-1 min-h-0 ${bodyClassName.includes('overflow-') ? '' : 'overflow-y-auto'} ${bodyClassName.includes('p-') ? '' : 'p-4 sm:p-5 lg:p-6'} ${bodyClassName}`}>
+        <div className={`flex-1 min-h-0 ${hasExplicitOverflow ? '' : 'overflow-y-auto overflow-x-hidden'} ${bodyClassName.includes('p-') ? '' : 'p-4 sm:p-5 lg:p-6'} ${bodyClassName}`}>
           {children}
         </div>
         {footer && (
-          <div className="flex-shrink-0 border-t border-zinc-100 bg-slate-50/50 p-4 sm:px-6 lg:px-8">
+          <div className="flex-shrink-0 border-t border-zinc-100 bg-slate-50/50 p-3.5 sm:px-6 sm:py-4 lg:px-8">
             {footer}
           </div>
         )}

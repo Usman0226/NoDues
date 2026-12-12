@@ -9,7 +9,15 @@ import NodueApproval from '../models/NodueApproval.js';
 import ErrorResponse from '../utils/errorResponse.js';
 import cache from '../config/cache.js';
 import logger from '../utils/logger.js';
-import { syncSubjectRemoval, bulkSyncSubjectRemoval, syncSubjectUpdate, syncSubjectAddition, syncClassSubjectMappings, bulkSyncClassTeacherUpdate } from '../utils/batchSync.js';
+import {
+  syncSubjectRemoval,
+  bulkSyncSubjectRemoval,
+  syncSubjectUpdate,
+  syncSubjectAddition,
+  syncClassSubjectMappings,
+  bulkSyncClassTeacherUpdate,
+  syncMissingStudentBatchEnrollments,
+} from '../utils/batchSync.js';
 import { startSafeTransaction, commitSafeTransaction, abortSafeTransaction, getSessionOptions, executeSafeTransaction } from '../utils/safeTransaction.js';
 import { invalidateEntityCache } from '../utils/cacheHooks.js';
 import { findActiveMatchingClass, withClassLock, buildClassLockKey } from '../utils/classIdentity.js';
@@ -1288,7 +1296,13 @@ export const bulkPromoteClasses = async (req, res, next) => {
       }
     });
 
-    // 5. Invalidate caches
+    // 5. Enroll newly promoted students if any destination class already has an active batch
+    const allPromotedStudentIds = plannedPromotions.flatMap((item) => item.studentIdsToMove);
+    if (allPromotedStudentIds.length > 0) {
+      await syncMissingStudentBatchEnrollments(allPromotedStudentIds);
+    }
+
+    // 6. Invalidate caches
     for (const p of promotions) {
       invalidateEntityCache('class', p.sourceClassId);
       invalidateEntityCache('class', p.targetClassId);
@@ -2334,7 +2348,10 @@ export const promoteStudents = async (req, res, next) => {
       );
     });
 
-    // 3. Invalidate caches
+    // 3. Enroll newly promoted students if target class already has an active batch
+    await syncMissingStudentBatchEnrollments(actualStudentIds);
+
+    // 4. Invalidate caches
     invalidateEntityCache('class', id, sourceClass.departmentId);
     invalidateEntityCache('class', targetClassId, targetClass.departmentId);
     actualStudentIds.forEach(sid => invalidateEntityCache('student', sid));

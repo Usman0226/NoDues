@@ -367,6 +367,7 @@ const StudentStatus = () => {
   const [activeFilter, setActiveFilter] = React.useState('all');
   const [submissionModal, setSubmissionModal] = React.useState({ open: false, item: null });
   const [submitting, setSubmitting] = React.useState(false);
+  const [submissionError, setSubmissionError] = React.useState('');
   const [formData, setFormData] = React.useState({});
   const { user } = useAuth();
   const feedbackPromptedRef = React.useRef(false);
@@ -589,6 +590,7 @@ const StudentStatus = () => {
   }, [filteredApprovals]);
 
   const handleOpenSubmission = (item) => {
+    setSubmissionError('');
     setSubmissionModal({ open: true, item });
     const initialData = {};
     if (item.submission?.data) {
@@ -597,7 +599,22 @@ const StudentStatus = () => {
     setFormData(initialData);
   };
 
-  const handleSubmissionSubmit = async () => {
+  const handleSubmissionSubmit = async (e) => {
+    e?.preventDefault();
+    const fields = submissionModal.item?.formFields || [];
+    for (const field of fields) {
+      const rawLabel = field.label || 'Field';
+      const val = formData[rawLabel];
+      if (field.required && (!val || !String(val).trim())) {
+        const cleanLabel = rawLabel.replace(/\s*\(y\/n\)\s*/gi, '').trim();
+        const msg = `Please complete required field: ${cleanLabel}`;
+        setSubmissionError(msg);
+        toast.error(msg);
+        return;
+      }
+    }
+
+    setSubmissionError('');
     setSubmitting(true);
     try {
       await submitCoCurricular(submissionModal.item.itemTypeId, formData);
@@ -606,7 +623,9 @@ const StudentStatus = () => {
       handleRefresh('silent');
       maybePromptFeedback('cocurricular_submit', 'How was the submission experience?');
     } catch (err) {
-      toast.error(err?.message || 'Submission failed');
+      const msg = err?.message || 'Submission failed. Please check your details and try again.';
+      setSubmissionError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -924,11 +943,12 @@ const StudentStatus = () => {
         {submissionModal.open && (
           <Modal 
             isOpen={submissionModal.open} 
-            onClose={() => setSubmissionModal({ open: false, item: null })}
+            onClose={() => { setSubmissionModal({ open: false, item: null }); setSubmissionError(''); }}
             title={`Clearance Submission: ${submissionModal.item?.subjectName}`}
             className="max-w-xl"
+            preventClose={submitting}
           >
-             <div className="space-y-6">
+             <form onSubmit={handleSubmissionSubmit} noValidate className="space-y-6">
                 <div className="p-4 bg-amber-50 rounded-2xl border border-amber-100 flex gap-4">
                    <div className="h-10 w-10 bg-amber-100 rounded-xl flex items-center justify-center text-amber-600 shrink-0">
                       <Info size={18} />
@@ -940,6 +960,12 @@ const StudentStatus = () => {
                       </p>
                    </div>
                 </div>
+
+                {submissionError && (
+                  <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+                    {submissionError}
+                  </div>
+                )}
 
                 <div className="space-y-5">
                    {submissionModal.item?.formFields?.map((field, idx) => {
@@ -957,6 +983,7 @@ const StudentStatus = () => {
                            {type === 'text' ? (
                               <input 
                                 type="text"
+                                required={required}
                                 className="w-full px-4 py-3 rounded-xl border border-zinc-300 bg-zinc-50/50 text-sm font-bold focus:ring-2 focus:ring-navy/5 outline-none transition-all"
                                 placeholder={isBooleanType ? 'Yes / No' : 'Enter details...'}
                                 value={formData[rawLabel] || ''}
@@ -965,15 +992,17 @@ const StudentStatus = () => {
                            ) : type === 'date' ? (
                               <input 
                                 type="date"
-                                className="w-full px-4 py-3 rounded-xl border border-zinc-100 bg-zinc-50/50 text-sm font-bold focus:ring-2 focus:ring-navy/5 outline-none transition-all"
-                                value={formData[label] || ''}
-                                onChange={(e) => setFormData({ ...formData, [label]: e.target.value })}
+                                required={required}
+                                className="w-full px-4 py-3 rounded-xl border border-zinc-200 bg-zinc-50/50 text-sm font-bold focus:ring-2 focus:ring-navy/5 outline-none transition-all"
+                                value={formData[rawLabel] || ''}
+                                onChange={(e) => setFormData({ ...formData, [rawLabel]: e.target.value })}
                               />
                            ) : (
                               <div className="relative group">
                                  <input 
                                    type="text"
-                                   className="w-full px-4 py-3 rounded-xl border border-zinc-100 bg-zinc-50/50 text-sm font-bold focus:ring-2 focus:ring-navy/5 outline-none transition-all pr-12"
+                                   required={required}
+                                   className="w-full px-4 py-3 rounded-xl border border-zinc-200 bg-zinc-50/50 text-sm font-bold focus:ring-2 focus:ring-navy/5 outline-none transition-all pr-12"
                                    placeholder="Paste public link to document (Drive/S3)..."
                                    value={formData[rawLabel] || ''}
                                    onChange={(e) => setFormData({ ...formData, [rawLabel]: e.target.value })}
@@ -988,18 +1017,18 @@ const StudentStatus = () => {
                    })}
                 </div>
 
-                <div className="pt-6 border-t border-zinc-100 flex justify-end gap-3">
-                   <Button variant="ghost" onClick={() => setSubmissionModal({ open: false, item: null })}>Cancel</Button>
+                <div className="pt-6 border-t border-zinc-100 flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3">
+                   <Button type="button" variant="ghost" onClick={() => { setSubmissionModal({ open: false, item: null }); setSubmissionError(''); }} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
                    <Button 
+                    type="submit"
                     variant="primary" 
-                    onClick={handleSubmissionSubmit} 
                     loading={submitting}
-                    className="gap-2 px-8"
+                    className="gap-2 w-full sm:w-auto sm:px-8"
                   >
-                     <Plus size={16} />  Submit
+                     <Plus size={16} /> {submissionError ? 'Retry Submit' : 'Submit'}
                    </Button>
                 </div>
-             </div>
+             </form>
           </Modal>
         )}
       </AnimatePresence>

@@ -36,20 +36,35 @@ const SearchableSelect = ({
     }, 400);
     return () => clearTimeout(handler);
   }, [searchValue, onSearch, isOpen]);
-  const [coords, setCoords] = useState({ top: 0, left: 0, width: 0 });
+  const [coords, setCoords] = useState({ top: 0, left: 0, width: 0, openUpward: false, listMaxHeight: 240 });
   const containerRef = useRef(null);
   const triggerRef = useRef(null);
+  const dropdownRef = useRef(null);
 
-  // Update position when opening or on scroll/resize
+  // Update viewport-clamped position when opening or on scroll/resize
   const updatePosition = () => {
-    if (triggerRef.current) {
-      const rect = triggerRef.current.getBoundingClientRect();
-      setCoords({
-        top: rect.bottom + window.scrollY,
-        left: rect.left + window.scrollX,
-        width: rect.width
-      });
-    }
+    if (!triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const margin = 8;
+
+    const width = Math.min(Math.max(rect.width, 200), viewportWidth - margin * 2);
+    const left = Math.max(margin, Math.min(rect.left, viewportWidth - width - margin));
+
+    const spaceBelow = viewportHeight - rect.bottom - margin;
+    const spaceAbove = rect.top - margin;
+    const openUpward = spaceBelow < 240 && spaceAbove > spaceBelow;
+    const availableSpace = Math.max(140, openUpward ? spaceAbove : spaceBelow);
+    const listMaxHeight = Math.min(240, Math.max(110, availableSpace - 104));
+
+    setCoords({
+      top: openUpward ? Math.max(margin, rect.top - Math.min(availableSpace, listMaxHeight + 104) - 4) : rect.bottom + 4,
+      left,
+      width,
+      openUpward,
+      listMaxHeight,
+    });
   };
 
   useEffect(() => {
@@ -67,8 +82,11 @@ const SearchableSelect = ({
   // Close dropdown on outside click
   useEffect(() => {
     const handleClickOutside = (e) => {
-      if (containerRef.current && !containerRef.current.contains(e.target) && 
-          !document.getElementById('portal-dropdown')?.contains(e.target)) {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(e.target) &&
+        (!dropdownRef.current || !dropdownRef.current.contains(e.target))
+      ) {
         setIsOpen(false);
       }
     };
@@ -162,22 +180,22 @@ const SearchableSelect = ({
       </div>
 
       {isOpen && createPortal(
-        <div 
-          id="portal-dropdown"
-          style={{ 
-            position: 'absolute', 
-            top: coords.top, 
-            left: coords.left, 
+        <div
+          ref={dropdownRef}
+          style={{
+            position: 'fixed',
+            top: coords.top,
+            left: coords.left,
             width: coords.width,
-            zIndex: 9999 
+            zIndex: 1100,
           }}
         >
           <AnimatePresence>
             <motion.div
-              initial={{ opacity: 0, y: 10, scale: 0.95 }}
-              animate={{ opacity: 1, y: 5, scale: 1 }}
-              exit={{ opacity: 0, y: 10, scale: 0.95 }}
-              className="bg-white rounded-2xl border border-zinc-200 shadow-[0_20px_50px_rgba(0,0,0,0.15)] overflow-hidden min-w-[200px]"
+              initial={{ opacity: 0, y: coords.openUpward ? 6 : -6, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: coords.openUpward ? 6 : -6, scale: 0.97 }}
+              className="bg-white rounded-2xl border border-zinc-200 shadow-[0_20px_50px_rgba(0,0,0,0.18)] overflow-hidden w-full"
             >
               <div className="p-3 border-b border-zinc-100 bg-zinc-50/50">
                 <div className="relative">
@@ -193,7 +211,10 @@ const SearchableSelect = ({
                 </div>
               </div>
 
-              <div className="max-h-60 overflow-y-auto p-1 scrollbar-thin scrollbar-thumb-zinc-200 scrollbar-track-transparent">
+              <div
+                style={{ maxHeight: coords.listMaxHeight }}
+                className="overflow-y-auto p-1 scrollbar-thin scrollbar-thumb-zinc-200 scrollbar-track-transparent"
+              >
                 {filteredOptions.length === 0 ? (
                   <div className="py-8 text-center">
                     <span className="text-xs font-bold text-zinc-400 uppercase tracking-widest">No results found</span>

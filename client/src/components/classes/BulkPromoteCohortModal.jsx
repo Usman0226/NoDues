@@ -88,7 +88,7 @@ export default function BulkPromoteCohortModal({
         }
       })
       .catch((err) => {
-        const msg = err?.message || err?.response?.data?.message || 'Failed to load cohort preview';
+        const msg = err?.message || 'Failed to load cohort preview';
         setError(msg);
         setCohortData(null);
         setSelectedClassIds(new Set());
@@ -196,11 +196,11 @@ export default function BulkPromoteCohortModal({
         targetSemester,
         sectionNames: cohortData.missingTargetSections,
       });
-      const msg = res?.data?.message || res?.message || 'Missing sections created successfully';
+      const msg = res?.message || 'Missing sections created successfully';
       toast.success(msg);
       fetchPreview(selectedSemester, targetSemester);
     } catch (err) {
-      const msg = err?.message || err?.response?.data?.message || 'Failed to auto-create sections';
+      const msg = err?.message || 'Failed to auto-create sections';
       setError(msg);
       toast.error(msg);
     } finally {
@@ -270,7 +270,7 @@ export default function BulkPromoteCohortModal({
       if (onSuccess) onSuccess();
       onClose();
     } catch (err) {
-      const msg = err?.message || err?.response?.data?.message || 'Cohort promotion failed';
+      const msg = err?.message || 'Cohort promotion failed';
       setError(msg);
       toast.error(msg);
     } finally {
@@ -355,7 +355,7 @@ export default function BulkPromoteCohortModal({
             <div className="pt-0.5">
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 size="xs"
                 onClick={handleAutoCreateMissingSections}
                 disabled={creatingSections || submitting}
@@ -379,9 +379,21 @@ export default function BulkPromoteCohortModal({
 
         {/* Error Alert */}
         {error && (
-          <div className="p-3 bg-destructive/10 text-destructive rounded-xl text-xs flex items-center gap-2 font-medium">
-            <AlertTriangle size={15} className="shrink-0" />
-            <span>{error}</span>
+          <div className="p-3 bg-destructive/10 text-destructive rounded-xl text-xs flex flex-wrap items-center justify-between gap-2 font-medium">
+            <div className="flex items-center gap-2">
+              <AlertTriangle size={15} className="shrink-0" />
+              <span>{error}</span>
+            </div>
+            {!loading && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="xs"
+                onClick={() => fetchPreview(selectedSemester, targetSemester)}
+              >
+                Retry
+              </Button>
+            )}
           </div>
         )}
 
@@ -414,7 +426,7 @@ export default function BulkPromoteCohortModal({
           <div className="space-y-4">
             {/* Class Mapping Grid */}
             <div className="border border-border/60 rounded-2xl overflow-hidden divide-y divide-border/40 bg-card">
-              <div className="grid grid-cols-12 bg-muted/40 px-4 py-2.5 text-[10px] font-black uppercase tracking-wider text-muted-foreground items-center">
+              <div className="hidden sm:grid sm:grid-cols-12 bg-muted/40 px-4 py-2.5 text-[10px] font-black uppercase tracking-wider text-muted-foreground items-center">
                 <div className="col-span-1 flex items-center">
                   <input
                     type="checkbox"
@@ -441,7 +453,7 @@ export default function BulkPromoteCohortModal({
                 return (
                   <div
                     key={src._id}
-                    className={`grid grid-cols-12 items-center px-4 py-3.5 gap-2 transition-colors ${
+                    className={`grid grid-cols-1 sm:grid-cols-12 items-start sm:items-center px-3.5 sm:px-4 py-3.5 gap-3 sm:gap-2 transition-colors ${
                       src.hasActiveBatch
                         ? 'bg-amber-500/5 opacity-75'
                         : isSelected
@@ -449,43 +461,44 @@ export default function BulkPromoteCohortModal({
                         : 'opacity-50 bg-muted/5'
                     }`}
                   >
-                    {/* Checkbox */}
-                    <div className="col-span-1 flex items-center">
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={() => handleToggleClass(src._id)}
-                        disabled={submitting || src.hasActiveBatch}
-                        className="rounded border-border text-primary focus:ring-primary/30 w-3.5 h-3.5 cursor-pointer disabled:opacity-40"
-                      />
-                    </div>
-
-                    {/* Source Section Info */}
-                    <div className="col-span-5 space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-sm text-foreground">{src.name}</span>
-                        {src.hasActiveBatch ? (
-                          <Badge variant="warning" className="text-[9px] py-0">Batch Active</Badge>
-                        ) : isSelected ? (
-                          <Badge variant="outline" className="text-[9px] py-0 text-emerald-600 border-emerald-500/30">Selected</Badge>
-                        ) : (
-                          <Badge variant="secondary" className="text-[9px] py-0">Excluded</Badge>
-                        )}
+                    {/* Checkbox + Source Section Info on mobile */}
+                    <div className="flex items-start gap-3 sm:contents">
+                      <div className="sm:col-span-1 flex items-center pt-1 sm:pt-0">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => handleToggleClass(src._id)}
+                          disabled={submitting || src.hasActiveBatch}
+                          className="rounded border-border text-primary focus:ring-primary/30 w-4 h-4 sm:w-3.5 sm:h-3.5 cursor-pointer disabled:opacity-40"
+                        />
                       </div>
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <span>AY {src.academicYear}</span>
-                        <span>•</span>
-                        <span className="font-semibold text-foreground">{src.studentCount} Students</span>
+
+                      <div className="flex-1 sm:col-span-5 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-sm text-foreground">{src.name}</span>
+                          {src.hasActiveBatch ? (
+                            <Badge status="pending" className="text-[9px] py-0">Batch Active</Badge>
+                          ) : isSelected ? (
+                            <Badge status="cleared" className="text-[9px] py-0">Selected</Badge>
+                          ) : (
+                            <Badge status="not_submitted" className="text-[9px] py-0">Excluded</Badge>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                          <span>AY {src.academicYear}</span>
+                          <span>•</span>
+                          <span className="font-semibold text-foreground">{src.studentCount} Students</span>
+                        </div>
                       </div>
                     </div>
 
                     {/* Transition Arrow */}
-                    <div className="col-span-1 flex justify-center text-muted-foreground">
+                    <div className="hidden sm:flex sm:col-span-1 justify-center text-muted-foreground">
                       <ArrowRight size={16} />
                     </div>
 
                     {/* Destination Class Dropdown */}
-                    <div className="col-span-5">
+                    <div className="w-full sm:col-span-5 pl-7 sm:pl-0">
                       {allTargetCandidates.length === 0 ? (
                         <p className="text-xs text-destructive font-medium">No target classes found</p>
                       ) : (

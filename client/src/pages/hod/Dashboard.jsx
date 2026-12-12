@@ -70,8 +70,9 @@ const HodDashboard = () => {
   const [isBulkModalOpen, setIsBulkModalOpen] = React.useState(false);
   const [deadline, setDeadline] = React.useState('');
   const [isInitiating, setIsInitiating] = React.useState(false);
+  const [bulkInitError, setBulkInitError] = React.useState('');
   const [isMounted, setIsMounted] = React.useState(false);
-  const { data: previewResponse, loading: loadingPreview, request: fetchPreview } = useApi(getInitiationPreview);
+  const { data: previewResponse, loading: loadingPreview, error: previewError, request: fetchPreview } = useApi(getInitiationPreview, { silent: true });
   const previewData = useMemo(() => previewResponse?.data || [], [previewResponse?.data]);
 
   const [resizeKey, setResizeKey] = React.useState(0);
@@ -110,6 +111,7 @@ const HodDashboard = () => {
     e.preventDefault();
     if (isInitiating) return;
 
+    setBulkInitError('');
     const hide = showGlobalLoader('Initiating Department-wide Clearance...');
     try {
       setIsInitiating(true);
@@ -122,7 +124,9 @@ const HodDashboard = () => {
         if (refreshTasks) refreshTasks();
       }
     } catch (err) {
-      toast.error(err.message || 'Bulk initiation failed');
+      const msg = err?.message || 'Bulk initiation failed';
+      setBulkInitError(msg);
+      toast.error(msg);
     } finally {
       setIsInitiating(false);
       hide();
@@ -591,16 +595,17 @@ const HodDashboard = () => {
       {/* Bulk Initiation Modal */}
       <Modal 
         isOpen={isBulkModalOpen} 
-        onClose={() => !isInitiating && setIsBulkModalOpen(false)}
+        onClose={() => { if (!isInitiating) { setIsBulkModalOpen(false); setBulkInitError(''); } }}
         title="Start Clearance Process"
         size="xl"
+        preventClose={isInitiating}
         footer={(
-          <div className="flex justify-end gap-3">
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3">
             <Button 
               type="button"
               variant="secondary" 
-              className="px-8" 
-              onClick={() => setIsBulkModalOpen(false)}
+              className="w-full sm:w-auto px-8" 
+              onClick={() => { setIsBulkModalOpen(false); setBulkInitError(''); }}
               disabled={isInitiating}
             >
               Cancel
@@ -609,9 +614,9 @@ const HodDashboard = () => {
               form="bulk-initiate-form"
               type="submit"
               variant="primary" 
-              className="min-w-[240px]"
+              className="w-full sm:w-auto sm:min-w-[240px]"
               loading={isInitiating}
-              disabled={loadingPreview || readyClassesCount === 0}
+              disabled={loadingPreview || !!previewError || readyClassesCount === 0}
             >
               {readyClassesCount > 0 ? `Initiate ${readyClassesCount} Classes` : 'No Eligible Classes'}
             </Button>
@@ -635,6 +640,11 @@ const HodDashboard = () => {
 
             <div className="flex-1">
               <form id="bulk-initiate-form" onSubmit={handleBulkInitiate} className="space-y-6">
+                {bulkInitError && (
+                  <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+                    {bulkInitError}
+                  </div>
+                )}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between ml-1">
                     <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
@@ -666,12 +676,20 @@ const HodDashboard = () => {
               </div>
             </div>
 
-            <div className="max-h-[420px] overflow-y-auto pr-4 custom-scrollbar space-y-3">
+            <div className="max-h-[420px] overflow-y-auto pr-1 sm:pr-4 custom-scrollbar space-y-3">
               {loadingPreview ? (
                 <div className="space-y-3">
                   {[1, 2, 3, 4].map(i => (
                     <div key={i} className="h-20 w-full bg-slate-50 animate-pulse rounded-2xl border border-zinc-100" />
                   ))}
+                </div>
+              ) : previewError ? (
+                <div className="p-6 text-center bg-red-50/70 rounded-2xl border border-red-200 space-y-3">
+                  <AlertCircle className="mx-auto text-red-500" size={28} />
+                  <p className="text-xs font-semibold text-red-700">{previewError}</p>
+                  <Button type="button" variant="secondary" size="sm" onClick={() => fetchPreview()}>
+                    <RefreshCw size={13} className="mr-1.5" /> Retry Preview
+                  </Button>
                 </div>
               ) : previewData.length > 0 ? (
                 previewData.map((cls) => (

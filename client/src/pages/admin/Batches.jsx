@@ -5,7 +5,7 @@ import Table from '../../components/ui/Table';
 import Badge from '../../components/ui/Badge';
 import { useApi } from '../../hooks/useApi';
 import { useAuth } from '../../hooks/useAuth';
-import { getBatches, bulkCloseBatches, closeBatch } from '../../api/batch';
+import { getBatches, bulkCloseBatches, closeBatch, syncActiveBatches } from '../../api/batch';
 import { Eye, RefreshCw, AlertCircle, CheckCircle, Layers, Users, CheckCircle2, Clock, Calendar, XCircle } from 'lucide-react';
 import ConfirmModal from '../../components/ui/ConfirmModal';
 import { toast } from 'react-hot-toast';
@@ -22,7 +22,9 @@ const Batches = () => {
   const [statusFilter, setStatusFilter] = useState('all');
   const [selectedIds, setSelectedIds] = useState([]);
   const [showBulkClose, setShowBulkClose] = useState(false);
+  const [closeTarget, setCloseTarget] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   
   // Pagination & Search State
   const [page, setPage] = useState(1);
@@ -81,17 +83,46 @@ const Batches = () => {
     }
   };
 
-  const handleIndividualClose = async (id, name) => {
-    if (!window.confirm(`Are you sure you want to CLOSE the clearance cycle for ${name}?`)) return;
-    const hide = showGlobalLoader(`Closing ${name}...`);
+  const handleIndividualCloseConfirm = async () => {
+    if (!closeTarget) return;
+    setSubmitting(true);
+    const hide = showGlobalLoader(`Closing ${closeTarget.name}...`);
     try {
-      await closeBatch(id);
-      toast.success(`${name} clearance cycle closed`);
+      await closeBatch(closeTarget.id);
+      toast.success(`${closeTarget.name} clearance cycle closed`);
+      setCloseTarget(null);
       fetchBatches();
     } catch (err) {
       toast.error(err?.message || 'Failed to close batch');
     } finally {
       hide();
+      setSubmitting(false);
+    }
+  };
+
+  const handleSyncActiveBatches = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      const res = await syncActiveBatches();
+      const d = res.data || {};
+      const updates =
+        (d.requestsCreated || 0) +
+        (d.requestsUpdated || 0) +
+        (d.requestsRemoved || 0) +
+        (d.approvalsInserted || 0) +
+        (d.approvalsUpdated || 0) +
+        (d.approvalsRemoved || 0);
+      toast.success(
+        updates > 0
+          ? `Synced ${d.batchesChecked || 0} active batch(es) · ${updates} change(s) converged`
+          : `All ${d.batchesChecked || 0} active batch(es) are already in sync`
+      );
+      await fetchBatches();
+    } catch (err) {
+      toast.error(err?.message || 'Failed to sync active batches');
+    } finally {
+      setSyncing(false);
     }
   };
 
@@ -213,7 +244,7 @@ const Batches = () => {
           
           {row.status === 'active' && (
             <button 
-              onClick={(e) => { e.stopPropagation(); handleIndividualClose(row._id, row.className); }} 
+              onClick={(e) => { e.stopPropagation(); setCloseTarget({ id: row._id, name: row.className }); }} 
               className="h-8 w-8 rounded-full bg-status-due/5 text-status-due hover:bg-status-due hover:text-white flex items-center justify-center transition-all border border-status-due/10 group relative"
               title="Close Batch"
             >
@@ -263,6 +294,17 @@ const Batches = () => {
         </div>
         
         <div className="flex items-center gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            loading={syncing}
+            disabled={loading || summary.active === 0}
+            onClick={handleSyncActiveBatches}
+            className="rounded-full"
+          >
+            <RefreshCw size={13} className={syncing ? 'animate-spin' : ''} />
+            <span>Sync Active</span>
+          </Button>
           <Button 
             variant="ghost" 
             size="md" 
@@ -323,6 +365,17 @@ const Batches = () => {
         title="Close Multiple Batches"
         description={`Are you sure you want to close ${selectedIds.length} academic clearance batches? This will finalize all approvals and notify students.`}
         confirmText="Close All"
+        isDestructive={true}
+        loading={submitting}
+      />
+
+      <ConfirmModal
+        isOpen={Boolean(closeTarget)}
+        onClose={() => setCloseTarget(null)}
+        onConfirm={handleIndividualCloseConfirm}
+        title="Close Clearance Batch"
+        description={`Are you sure you want to close the clearance cycle for ${closeTarget?.name}? This will finalize all student approvals and lock records.`}
+        confirmText="Close Cycle"
         isDestructive={true}
         loading={submitting}
       />

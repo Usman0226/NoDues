@@ -4,6 +4,8 @@ import app from './src/app.js';
 import connectDB from './src/config/db.js';
 import logger from './src/utils/logger.js';
 import { initChangeStreams } from './src/utils/changeStream.js';
+import { startSyncWorker, stopSyncWorker } from './src/services/syncOutbox.js';
+import { startEmailWorker, stopEmailWorker } from './src/services/emailOutbox.js';
 
 process.on('uncaughtException', (err) => {
   logger.error('UNCAUGHT EXCEPTION! Shutting down...', {
@@ -26,6 +28,8 @@ const start = async () => {
   await connectDB();
   
   initChangeStreams();
+  startSyncWorker();
+  startEmailWorker();
 
   const PORT   = process.env.PORT || 5000;
   const server = app.listen(PORT, () => {
@@ -49,6 +53,8 @@ const start = async () => {
 
   const gracefulShutdown = (signal) => {
     logger.info(`${signal} received. Shutting down gracefully...`);
+    stopSyncWorker();
+    stopEmailWorker();
     server.close(async () => {
       await mongoose.connection.close();
       logger.info('Processes closed.');

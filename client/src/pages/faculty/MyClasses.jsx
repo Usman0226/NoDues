@@ -220,7 +220,7 @@ const MyClasses = () => {
           </div>
           <h3 className="text-navy font-brand text-xl">Failed to load classes</h3>
           <p className="text-sm text-zinc-500 max-w-xs">{error}</p>
-          <Button onClick={() => fetchClasses()} variant="outline" className="rounded-full px-8">
+          <Button onClick={() => fetchClasses()} variant="secondary" className="rounded-full px-8">
             <RefreshCw size={14} className="mr-2" /> Try again
           </Button>
         </div>
@@ -354,7 +354,7 @@ const MyClasses = () => {
           </p>
           {filterTab !== 'all' && (
             <Button 
-              variant="outline" 
+              variant="secondary" 
               size="sm" 
               className="mt-4 text-[10px] font-bold uppercase tracking-wider"
               onClick={() => setFilterTab('all')}

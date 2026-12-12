@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Navigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -17,6 +17,7 @@ import {
   Eye,
   Users,
   Zap,
+  Inbox,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import PageWrapper from '../../components/layout/PageWrapper';
@@ -31,6 +32,9 @@ import {
   getEmailLogs,
   runConnectivityTest,
   sendTestEmail,
+  getEmailOutbox,
+  retryOutboxEmail,
+  retryAllOutboxEmails,
 } from '../../api/email';
 
 const STATUS_TABS = [
@@ -87,12 +91,25 @@ const EmailMonitor = () => {
   const [searchValue, setSearchValue] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
+  // Active workspace inner tab
+  const [activeSection, setActiveSection] = useState('providers');
+
+  // Outbox Retry Queue
+  const [outboxItems, setOutboxItems] = useState([]);
+  const [outboxCounts, setOutboxCounts] = useState({ pending: 0, processing: 0, dead_letter: 0, actionable: 0, sent: 0 });
+  const [outboxStatusFilter, setOutboxStatusFilter] = useState('actionable');
+  const [outboxLoading, setOutboxLoading] = useState(true);
+  const [retryingJobId, setRetryingJobId] = useState(null);
+  const [retryingAllOutbox, setRetryingAllOutbox] = useState(false);
+
   // Modals
   const [detailLog, setDetailLog] = useState(null);
   const [showSendTest, setShowSendTest] = useState(false);
   const [testRecipient, setTestRecipient] = useState('');
   const [testAccountId, setTestAccountId] = useState('');
+  const [sendTestError, setSendTestError] = useState('');
   const [sendingTest, setSendingTest] = useState(false);
+  const autoTestedRef = useRef(false);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -122,6 +139,9 @@ const EmailMonitor = () => {
       setStats(res.data);
       if (res.data?.lastConnectivityCheck) {
         applyConnectivitySnapshot(res.data.lastConnectivityCheck);
+      } else {
+        setDiagResults({});
+        setLastTestedAt(null);
       }
     } catch (err) {
       setStatsError(err?.message || 'Failed to load email provider status');
@@ -152,6 +172,20 @@ const EmailMonitor = () => {
     }
   }, [page, limit, statusFilter, providerFilter, roleFilter, debouncedSearch]);
 
+  const fetchOutbox = useCallback(async () => {
+    try {
+      setOutboxLoading(true);
+      const res = await getEmailOutbox({ page: 1, limit: 15, status: outboxStatusFilter });
+      const payload = res.data || {};
+      setOutboxItems(Array.isArray(payload.items) ? payload.items : []);
+      if (payload.counts) setOutboxCounts(payload.counts);
+    } catch {
+      // Keep UI quiet unless user interacts with retry controls
+    } finally {
+      setOutboxLoading(false);
+    }
+  }, [outboxStatusFilter]);
+
   useEffect(() => {
     if (user?.role === ROLES.ADMIN) {
       fetchStats();
@@ -160,11 +194,17 @@ const EmailMonitor = () => {
 
   useEffect(() => {
     if (user?.role === ROLES.ADMIN) {
+      fetchOutbox();
+    }
+  }, [fetchOutbox, user?.role]);
+
+  useEffect(() => {
+    if (user?.role === ROLES.ADMIN) {
       fetchLogs();
     }
   }, [fetchLogs, user?.role]);
 
-  const handleRunConnectivityTest = async (singleAccountId = null) => {
+  const handleRunConnectivityTest = useCallback(async (singleAccountId = null, { silent = false } = {}) => {
     if (diagLoading || retestingId) return;
     if (singleAccountId) {
       setRetestingId(singleAccountId);
@@ -178,38 +218,100 @@ const EmailMonitor = () => {
       const results = Array.isArray(payload.results) ? payload.results : [];
 
       if (results.length === 0) {
-        toast.error('No email accounts are configured to test');
+        if (!silent) toast.error('No email accounts are configured to test');
         return;
       }
 
       setDiagResults((prev) => {
-        const next = { ...prev };
+        const next = singleAccountId ? { ...prev } : {};
         results.forEach((r) => {
           if (r.id) next[r.id] = r;
         });
         return next;
       });
       setLastTestedAt(payload.testedAt || new Date().toISOString());
+      fetchStats();
 
-      const failed = results.filter((r) => r.status === 'error');
-      if (failed.length > 0) {
-        toast.error(`${failed.length} of ${results.length} account(s) failed connectivity verification`);
-      } else {
-        toast.success(
-          singleAccountId
-            ? `${results[0].label} verified (${results[0].latencyMs}ms)`
-            : `All ${results.length} email account(s) verified successfully`
-        );
+      if (!silent) {
+        const failed = results.filter((r) => r.status === 'error');
+        if (failed.length > 0) {
+          toast.error(`${failed.length} of ${results.length} account(s) failed connectivity verification`);
+        } else {
+          toast.success(
+            singleAccountId
+              ? `${results[0].label} verified (${results[0].latencyMs}ms)`
+              : `All ${results.length} email account(s) verified successfully`
+          );
+        }
       }
     } catch (err) {
-      toast.error(err?.message || 'Connectivity diagnostic test failed');
+      if (!silent) toast.error(err?.message || 'Connectivity diagnostic test failed');
     } finally {
       setDiagLoading(false);
       setRetestingId(null);
     }
+  }, [diagLoading, retestingId, fetchStats]);
+
+  const handleRetryOutboxItem = async (id) => {
+    if (retryingJobId || retryingAllOutbox) return;
+    setRetryingJobId(id);
+    try {
+      const res = await retryOutboxEmail(id);
+      const outcome = res.data || {};
+      if (outcome.delivered) {
+        toast.success('Queued email delivered successfully');
+      } else {
+        toast.error(outcome.error || 'Retry failed — check provider status below');
+      }
+      await Promise.all([fetchOutbox(), fetchStats(), fetchLogs()]);
+    } catch (err) {
+      toast.error(err?.message || 'Failed to retry outbox email');
+    } finally {
+      setRetryingJobId(null);
+    }
   };
 
+  const handleRetryAllOutbox = async () => {
+    if (retryingAllOutbox || retryingJobId) return;
+    setRetryingAllOutbox(true);
+    try {
+      const res = await retryAllOutboxEmails();
+      const summary = res.data || {};
+      if ((summary.sent || 0) > 0 && (summary.deadLettered || 0) === 0 && (summary.retried || 0) === 0) {
+        toast.success(`Delivered ${summary.sent} queued email(s)`);
+      } else if ((summary.processed || 0) === 0 && (summary.resetCount || 0) === 0) {
+        toast('No pending or dead-letter emails to retry');
+      } else {
+        toast.success(
+          `Processed ${summary.processed || 0} email(s): ${summary.sent || 0} delivered, ${
+            (summary.retried || 0) + (summary.deadLettered || 0)
+          } remaining`
+        );
+      }
+      await Promise.all([fetchOutbox(), fetchStats(), fetchLogs()]);
+    } catch (err) {
+      toast.error(err?.message || 'Failed to retry outbox queue');
+    } finally {
+      setRetryingAllOutbox(false);
+    }
+  };
+
+  useEffect(() => {
+    if (
+      user?.role === ROLES.ADMIN &&
+      !autoTestedRef.current &&
+      stats &&
+      Array.isArray(stats.accounts) &&
+      stats.accounts.length > 0 &&
+      !stats.lastConnectivityCheck
+    ) {
+      autoTestedRef.current = true;
+      handleRunConnectivityTest(null, { silent: true });
+    }
+  }, [user?.role, stats, handleRunConnectivityTest]);
+
   const openSendTestModal = () => {
+    setSendTestError('');
     setTestRecipient(user?.email || '');
     setTestAccountId('');
     setShowSendTest(true);
@@ -219,10 +321,13 @@ const EmailMonitor = () => {
     e.preventDefault();
     const trimmed = testRecipient.trim();
     if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
-      toast.error('Please enter a valid recipient email address');
+      const msg = 'Please enter a valid recipient email address';
+      setSendTestError(msg);
+      toast.error(msg);
       return;
     }
 
+    setSendTestError('');
     setSendingTest(true);
     try {
       const res = await sendTestEmail({
@@ -234,10 +339,12 @@ const EmailMonitor = () => {
         `Test email delivered via ${result.provider === 'BREVO_API' ? 'Brevo API' : 'SMTP'} (${result.latencyMs}ms)`
       );
       setShowSendTest(false);
-      await Promise.all([fetchStats(), fetchLogs()]);
+      await Promise.all([fetchStats(), fetchLogs(), fetchOutbox()]);
     } catch (err) {
-      toast.error(err?.message || 'Failed to deliver test email');
-      await Promise.all([fetchStats(), fetchLogs()]);
+      const msg = err?.message || 'Failed to deliver test email';
+      setSendTestError(msg);
+      toast.error(msg);
+      await Promise.all([fetchStats(), fetchLogs(), fetchOutbox()]);
     } finally {
       setSendingTest(false);
     }
@@ -258,8 +365,42 @@ const EmailMonitor = () => {
     roleFilter !== 'all' ||
     Boolean(debouncedSearch.trim());
 
-  const accounts = useMemo(() => stats?.accounts || [], [stats]);
+  const accounts = useMemo(() => {
+    const raw = stats?.accounts || [];
+    const seen = new Set();
+    return raw.filter((acc) => {
+      if (!acc?.id || seen.has(acc.id)) return false;
+      seen.add(acc.id);
+      return true;
+    });
+  }, [stats]);
   const summary = useMemo(() => stats?.summary || {}, [stats]);
+
+  const liveAvailability = useMemo(() => {
+    const availableAccounts = accounts.filter((acc) => {
+      const freshDiag = diagResults[acc.id];
+      const diag = freshDiag || acc.connectivity;
+      const isCircuitOpen = acc.circuitState === 'OPEN' && freshDiag?.status !== 'connected';
+      return !acc.exhausted && !isCircuitOpen && diag?.status !== 'error';
+    });
+    const failedCount = accounts.filter((acc) => {
+      const freshDiag = diagResults[acc.id];
+      const diag = freshDiag || acc.connectivity;
+      const isCircuitOpen = acc.circuitState === 'OPEN' && freshDiag?.status !== 'connected';
+      return diag?.status === 'error' || isCircuitOpen;
+    }).length;
+    const brevoCount = availableAccounts.filter((acc) => acc.provider === 'BREVO_API').length;
+    const smtpCount = availableAccounts.filter((acc) => acc.provider === 'SMTP').length;
+    const availableRemaining = availableAccounts.reduce((sum, acc) => sum + (acc.remaining ?? 0), 0);
+    return {
+      totalCount: accounts.length,
+      availableCount: availableAccounts.length,
+      failedCount,
+      brevoCount,
+      smtpCount,
+      availableRemaining,
+    };
+  }, [accounts, diagResults]);
 
   const connectivitySummary = useMemo(() => {
     if (accounts.length === 0) return { tested: 0, connected: 0, failed: 0 };
@@ -267,7 +408,7 @@ const EmailMonitor = () => {
     let connected = 0;
     let failed = 0;
     accounts.forEach((acc) => {
-      const diag = diagResults[acc.id];
+      const diag = diagResults[acc.id] || acc.connectivity;
       if (diag) {
         tested += 1;
         if (diag.status === 'connected') connected += 1;
@@ -410,19 +551,21 @@ const EmailMonitor = () => {
       }
     >
       {/* Summary KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-8">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-5">
         <div className="surface-panel p-4 flex items-center justify-between">
           <div>
             <p className="text-[10px] font-black uppercase tracking-[0.18em] text-zinc-400">
-              Configured Providers
+              Available Providers
             </p>
             <p className="text-2xl font-black text-navy mt-1">
-              {statsLoading ? '—' : `${summary.activeAccounts ?? 0}/${summary.totalAccounts ?? 0}`}
+              {statsLoading ? '—' : `${liveAvailability.availableCount}/${liveAvailability.totalCount}`}
             </p>
             <p className="text-[10px] font-bold text-zinc-400 mt-0.5">
               {statsLoading
                 ? 'Loading...'
-                : `${summary.brevoAccounts ?? 0} Brevo · ${summary.smtpAccounts ?? 0} SMTP`}
+                : `${liveAvailability.brevoCount} Brevo · ${liveAvailability.smtpCount} SMTP${
+                    liveAvailability.failedCount > 0 ? ` · ${liveAvailability.failedCount} offline` : ''
+                  }`}
             </p>
           </div>
           <div className="h-10 w-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
@@ -439,7 +582,7 @@ const EmailMonitor = () => {
               {statsLoading ? '—' : (summary.sentTodaySuccess ?? summary.totalSent ?? 0)}
             </p>
             <p className="text-[10px] font-bold text-zinc-400 mt-0.5">
-              {statsLoading ? 'Loading...' : `${summary.totalRemaining ?? 0} quota remaining`}
+              {statsLoading ? 'Loading...' : `${liveAvailability.availableRemaining} available quota`}
             </p>
           </div>
           <div className="h-10 w-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
@@ -492,7 +635,93 @@ const EmailMonitor = () => {
         </div>
       </div>
 
-      {/* Configured Accounts Section */}
+      {/* Inner Workspace Navigation Tabs */}
+      <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="overflow-x-auto no-scrollbar max-w-full">
+          <div className="h-11 inline-flex items-center gap-1 bg-white border border-zinc-200/80 p-1 rounded-full shadow-sm min-w-max">
+            {[
+              {
+                id: 'providers',
+                label: 'Providers',
+                icon: Server,
+                count: statsLoading ? null : `${liveAvailability.availableCount}/${liveAvailability.totalCount}`,
+                badgeTone: liveAvailability.failedCount > 0 ? 'warn' : 'ok',
+              },
+              {
+                id: 'outbox',
+                label: 'Retry Queue',
+                icon: Inbox,
+                count: outboxCounts.actionable || 0,
+                badgeTone:
+                  outboxCounts.dead_letter > 0
+                    ? 'danger'
+                    : outboxCounts.pending + outboxCounts.processing > 0
+                      ? 'warn'
+                      : 'neutral',
+              },
+              {
+                id: 'history',
+                label: 'Delivery History',
+                icon: History,
+                count: total > 0 ? total : (summary.last24hTotal ?? 0),
+                badgeTone: 'neutral',
+              },
+            ].map((tab) => {
+              const active = activeSection === tab.id;
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveSection(tab.id)}
+                  className={`h-9 px-4 rounded-full text-[11px] font-black uppercase tracking-[0.14em] transition-colors relative whitespace-nowrap inline-flex items-center gap-2 cursor-pointer ${
+                    active ? 'text-white' : 'text-zinc-500 hover:text-navy'
+                  }`}
+                >
+                  {active && (
+                    <motion.div
+                      layoutId="emailMonitorSectionTab"
+                      className="absolute inset-0 bg-navy rounded-full shadow-sm"
+                      transition={{ type: 'spring', bounce: 0.2, duration: 0.35 }}
+                    />
+                  )}
+                  <span className="relative z-10 inline-flex items-center gap-2">
+                    <Icon size={13} />
+                    <span>{tab.label}</span>
+                    {tab.count !== null && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-black tabular-nums leading-none ${
+                          active
+                            ? 'bg-white/20 text-white'
+                            : tab.badgeTone === 'danger'
+                              ? 'bg-red-100 text-red-700'
+                              : tab.badgeTone === 'warn'
+                                ? 'bg-amber-100 text-amber-800'
+                                : tab.badgeTone === 'ok'
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : 'bg-zinc-100 text-zinc-600'
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <p className="text-[11px] font-semibold text-zinc-400 hidden lg:block">
+          {activeSection === 'providers' && 'Brevo HTTP & SMTP relays with automatic circuit-breaker isolation'}
+          {activeSection === 'outbox' && 'Durable exponential backoff queue & dead-letter recovery'}
+          {activeSection === 'history' && 'Searchable delivery audit trail across all providers & roles'}
+        </p>
+      </div>
+
+      {/* TAB 1: Configured Email Accounts Section */}
+      {activeSection === 'providers' && (
+      <div className="animate-in fade-in duration-150">
       <div className="flex items-center justify-between gap-4 mb-4">
         <h2 className="text-sm font-black text-navy uppercase tracking-[0.2em] flex items-center gap-2">
           <Server size={14} className="text-gold" /> Configured Email Accounts
@@ -540,9 +769,12 @@ const EmailMonitor = () => {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mb-10">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mb-8">
           {accounts.map((acc) => {
-            const diag = diagResults[acc.id];
+            const freshDiag = diagResults[acc.id];
+            const diag = freshDiag || acc.connectivity;
+            const isCircuitOpen = acc.circuitState === 'OPEN' && freshDiag?.status !== 'connected';
+            const isHalfOpen = acc.circuitState === 'HALF_OPEN';
             const pct = acc.limit > 0 ? Math.min((acc.sent / acc.limit) * 100, 100) : 0;
             const barColor =
               acc.exhausted
@@ -574,8 +806,31 @@ const EmailMonitor = () => {
                     </div>
 
                     <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                      <Badge status={acc.exhausted ? 'exhausted' : 'cleared'}>
-                        {acc.exhausted ? 'EXHAUSTED' : 'ACTIVE'}
+                      {isHalfOpen && (
+                        <Badge status="pending">HALF-OPEN</Badge>
+                      )}
+                      <Badge
+                        status={
+                          acc.exhausted
+                            ? 'exhausted'
+                            : isCircuitOpen
+                              ? 'failed'
+                              : diag?.status === 'error'
+                                ? 'failed'
+                                : diag?.status === 'connected'
+                                  ? 'connected'
+                                  : 'untested'
+                        }
+                      >
+                        {acc.exhausted
+                          ? 'EXHAUSTED'
+                          : isCircuitOpen
+                            ? 'CIRCUIT OPEN'
+                            : diag?.status === 'error'
+                              ? 'UNAVAILABLE'
+                              : diag?.status === 'connected'
+                                ? 'AVAILABLE'
+                                : 'CONFIGURED'}
                       </Badge>
                     </div>
                   </div>
@@ -653,8 +908,168 @@ const EmailMonitor = () => {
           })}
         </div>
       )}
+      </div>
+      )}
 
-      {/* Email History Section */}
+      {/* TAB 2: Delivery Retry Queue / Dead-Letter Panel */}
+      {activeSection === 'outbox' && (
+      <div className="surface-panel p-4 sm:p-5 mb-6 animate-in fade-in duration-150">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-9 w-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+              <Inbox size={16} />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-sm font-black text-navy uppercase tracking-[0.14em]">
+                  Delivery Retry Queue
+                </h2>
+                {outboxCounts.dead_letter > 0 && (
+                  <Badge status="failed">{outboxCounts.dead_letter} DEAD LETTER</Badge>
+                )}
+                {outboxCounts.pending + outboxCounts.processing > 0 && (
+                  <Badge status="pending">
+                    {outboxCounts.pending + outboxCounts.processing} RETRYING
+                  </Badge>
+                )}
+              </div>
+              <p className="text-[11px] font-medium text-zinc-500 mt-0.5">
+                Persistent backoff queue for transiently failed outbound emails
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <select
+              value={outboxStatusFilter}
+              onChange={(e) => setOutboxStatusFilter(e.target.value)}
+              aria-label="Filter outbox queue status"
+              className="h-9 px-3 rounded-xl border border-zinc-200 bg-white text-[11px] font-bold text-navy focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+            >
+              <option value="actionable">Pending & Dead-Letter ({outboxCounts.actionable || 0})</option>
+              <option value="dead_letter">Dead-Letter Only ({outboxCounts.dead_letter || 0})</option>
+              <option value="pending">Pending Retry ({outboxCounts.pending || 0})</option>
+              <option value="sent">Delivered History ({outboxCounts.sent || 0})</option>
+            </select>
+
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={fetchOutbox}
+              disabled={outboxLoading}
+              className="!h-9 !px-3"
+            >
+              <RefreshCw size={13} className={outboxLoading ? 'animate-spin' : ''} />
+            </Button>
+
+            <Button
+              size="sm"
+              onClick={handleRetryAllOutbox}
+              disabled={
+                retryingAllOutbox ||
+                Boolean(retryingJobId) ||
+                (outboxCounts.pending || 0) + (outboxCounts.dead_letter || 0) === 0
+              }
+              className="!h-9"
+            >
+              <RefreshCw size={13} className={retryingAllOutbox ? 'animate-spin mr-1.5' : 'mr-1.5'} />
+              {retryingAllOutbox ? 'Retrying...' : 'Retry All Failed'}
+            </Button>
+          </div>
+        </div>
+
+        {outboxLoading ? (
+          <div className="py-5 text-center text-xs font-semibold text-zinc-400">
+            Loading retry queue...
+          </div>
+        ) : outboxItems.length === 0 ? (
+          <div className="rounded-xl bg-emerald-50/70 border border-emerald-200/70 px-4 py-3 flex items-center gap-2.5 text-xs font-semibold text-emerald-800">
+            <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
+            <span>
+              {outboxStatusFilter === 'actionable'
+                ? 'All queued emails have been delivered cleanly — 0 pending retries or dead-letter items.'
+                : 'No emails matching this queue filter.'}
+            </span>
+          </div>
+        ) : (
+          <div className="divide-y divide-zinc-100 border border-zinc-200/80 rounded-xl overflow-hidden bg-white">
+            {outboxItems.map((job) => (
+              <div
+                key={job._id}
+                className="p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-zinc-50/70 transition-colors"
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Badge
+                      status={
+                        job.status === 'sent'
+                          ? 'connected'
+                          : job.status === 'dead_letter'
+                            ? 'failed'
+                            : job.status === 'processing'
+                              ? 'open'
+                              : 'pending'
+                      }
+                    >
+                      {job.status === 'dead_letter' ? 'DEAD LETTER' : job.status.toUpperCase()}
+                    </Badge>
+                    <span className="text-xs font-bold text-navy truncate max-w-full">
+                      {job.to}
+                    </span>
+                    <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-zinc-100 text-zinc-600">
+                      {job.mailType || 'generic'}
+                    </span>
+                    <span className="text-[10px] font-bold text-zinc-400 tabular-nums">
+                      Attempts: {job.attempts}/{job.maxAttempts}
+                    </span>
+                  </div>
+                  <p className="text-xs font-medium text-zinc-600 truncate" title={job.subject}>
+                    {job.subject}
+                  </p>
+                  {job.lastError && (
+                    <p className="text-[11px] font-medium text-red-700 break-words">
+                      {job.lastErrorCode ? `${job.lastErrorCode}: ` : ''}
+                      {job.lastError}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between md:justify-end gap-3 shrink-0">
+                  <div className="text-left md:text-right text-[10px] font-semibold text-zinc-400">
+                    <div>
+                      {job.status === 'sent'
+                        ? `Sent ${formatTimestamp(job.sentAt)}`
+                        : job.status === 'pending'
+                          ? `Next retry ${formatTimestamp(job.nextRunAt)}`
+                          : `Updated ${formatTimestamp(job.updatedAt)}`}
+                    </div>
+                  </div>
+                  {job.status !== 'sent' && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => handleRetryOutboxItem(job._id)}
+                      disabled={retryingJobId === job._id || retryingAllOutbox}
+                      className="!h-8 !px-3 text-[10px]"
+                    >
+                      <RefreshCw
+                        size={11}
+                        className={retryingJobId === job._id ? 'animate-spin mr-1' : 'mr-1'}
+                      />
+                      {retryingJobId === job._id ? 'Sending' : 'Retry'}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      )}
+
+      {/* TAB 3: Email History Section */}
+      {activeSection === 'history' && (
+      <div className="animate-in fade-in duration-150">
       <div className="mb-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="h-9 w-9 rounded-xl bg-navy/5 flex items-center justify-center shrink-0">
@@ -803,6 +1218,8 @@ const EmailMonitor = () => {
           }}
         />
       )}
+      </div>
+      )}
 
       {/* Email Log Detail / Failure Modal */}
       <Modal
@@ -874,7 +1291,7 @@ const EmailMonitor = () => {
             )}
 
             <div className="flex justify-end pt-2 border-t border-zinc-100">
-              <Button variant="secondary" size="sm" onClick={() => setDetailLog(null)}>
+              <Button variant="secondary" size="sm" onClick={() => setDetailLog(null)} className="w-full sm:w-auto">
                 Close
               </Button>
             </div>
@@ -886,15 +1303,25 @@ const EmailMonitor = () => {
       <Modal
         isOpen={showSendTest}
         onClose={() => {
-          if (!sendingTest) setShowSendTest(false);
+          if (!sendingTest) {
+            setShowSendTest(false);
+            setSendTestError('');
+          }
         }}
         title="Send Diagnostic Test Email"
         size="sm"
+        preventClose={sendingTest}
       >
-        <form onSubmit={handleSendTestSubmit} className="space-y-4">
+        <form onSubmit={handleSendTestSubmit} noValidate className="space-y-4">
           <p className="text-xs text-zinc-500 leading-relaxed">
             Dispatches a real verification email to confirm end-to-end provider authentication, sender reputation, and quota availability.
           </p>
+
+          {sendTestError && (
+            <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+              {sendTestError}
+            </div>
+          )}
 
           <div>
             <label
@@ -928,26 +1355,30 @@ const EmailMonitor = () => {
               className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-zinc-200 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 font-semibold text-navy"
             >
               <option value="">Auto Failover (Recommended)</option>
-              {accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.label} — {acc.user} ({acc.provider === 'BREVO_API' ? 'Brevo' : 'SMTP'})
-                </option>
-              ))}
+              {accounts.map((acc) => {
+                const isOffline = (diagResults[acc.id] || acc.connectivity)?.status === 'error';
+                return (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.label} — {acc.user} ({acc.provider === 'BREVO_API' ? 'Brevo' : 'SMTP'}){isOffline ? ' [Offline]' : ''}
+                  </option>
+                );
+              })}
             </select>
           </div>
 
-          <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-zinc-100">
+          <div className="flex flex-col-reverse sm:flex-row items-center justify-end gap-2.5 pt-2 border-t border-zinc-100">
             <Button
               type="button"
               variant="ghost"
               size="sm"
               disabled={sendingTest}
-              onClick={() => setShowSendTest(false)}
+              onClick={() => { setShowSendTest(false); setSendTestError(''); }}
+              className="w-full sm:w-auto"
             >
               Cancel
             </Button>
-            <Button type="submit" variant="primary" size="sm" loading={sendingTest}>
-              <Send size={13} /> Send Test Email
+            <Button type="submit" variant="primary" size="sm" loading={sendingTest} className="w-full sm:w-auto">
+              <Send size={13} /> {sendTestError ? 'Retry Send' : 'Send Test Email'}
             </Button>
           </div>
         </form>

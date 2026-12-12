@@ -17,10 +17,16 @@ import {
   testConnection,
   sendCredentialEmail,
   getConfiguredAccountsStatus,
-  getLastConnectivitySnapshot,
+  getEffectiveConnectivitySnapshot,
+  getProviderStatesMap,
   sendTestEmail,
   formatAccountLabel,
 } from '../services/emailService.js';
+import {
+  getEmailOutboxStatus,
+  retryOutboxJob,
+  retryAllFailedOutboxJobs,
+} from '../services/emailOutbox.js';
 
 const COOKIE_OPTIONS = {
   httpOnly: true,
@@ -524,6 +530,12 @@ const sendTestEmailBodySchema = z.object({
   accountId: z.string().trim().regex(/^(brevo|smtp)_\d+$/).optional(),
 });
 
+const emailOutboxQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(15),
+  status: z.enum(['actionable', 'pending', 'processing', 'dead_letter', 'sent', 'all']).default('actionable'),
+});
+
 /**
  * GET /api/auth/diag/status
  * Get usage stats, delivery metrics, and provider account inventory (Brevo + SMTP)
@@ -534,22 +546,46 @@ export const getEmailStats = async (req, res, next) => {
     const startOfToday = new Date(`${today}T00:00:00.000Z`);
     const last24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-    const [quota, todayLogsAgg, last24hAgg] = await Promise.all([
-      EmailQuota.findOne({ date: today }).lean(),
-      EmailLog.aggregate([
-        { $match: { timestamp: { $gte: startOfToday } } },
-        { $group: { _id: '$status', count: { $sum: 1 } } },
-      ]),
-      EmailLog.aggregate([
-        { $match: { timestamp: { $gte: last24h } } },
-        { $group: { _id: '$status', count: { $sum: 1 } } },
-      ]),
-    ]);
+    const [quota, todayLogsAgg, last24hAgg, lastConnectivityCheck, providerStates, outboxStatus] =
+      await Promise.all([
+        EmailQuota.findOne({ date: today }).lean(),
+        EmailLog.aggregate([
+          { $match: { timestamp: { $gte: startOfToday } } },
+          { $group: { _id: '$status', count: { $sum: 1 } } },
+        ]),
+        EmailLog.aggregate([
+          { $match: { timestamp: { $gte: last24h } } },
+          { $group: { _id: '$status', count: { $sum: 1 } } },
+        ]),
+        getEffectiveConnectivitySnapshot(),
+        getProviderStatesMap(),
+        getEmailOutboxStatus({ page: 1, limit: 1, status: 'actionable' }),
+      ]);
 
-    const accounts = getConfiguredAccountsStatus(quota?.usage || {});
+    const diagById = new Map(
+      (lastConnectivityCheck?.results || []).map((r) => [r.id, r])
+    );
+
+    const accounts = getConfiguredAccountsStatus(quota?.usage || {}).map((acc) => {
+      const diag = diagById.get(acc.id) || null;
+      const state = providerStates[acc.id] || null;
+      const circuitState = state?.effectiveCircuitState || 'CLOSED';
+      const available = !acc.exhausted && diag?.status !== 'error' && circuitState !== 'OPEN';
+      return {
+        ...acc,
+        available,
+        circuitState,
+        openUntil: state?.openUntil || null,
+        consecutiveFailures: state?.consecutiveFailures || 0,
+        connectivity: diag,
+      };
+    });
+
     const totalLimit = accounts.reduce((sum, acc) => sum + acc.limit, 0);
     const totalSent = accounts.reduce((sum, acc) => sum + acc.sent, 0);
-    const totalRemaining = accounts.reduce((sum, acc) => sum + acc.remaining, 0);
+    const totalRemaining = accounts
+      .filter((acc) => acc.available)
+      .reduce((sum, acc) => sum + acc.remaining, 0);
 
     const todaySuccess = todayLogsAgg.find((d) => d._id === 'success')?.count || 0;
     const todayFailure = todayLogsAgg.find((d) => d._id === 'failure')?.count || 0;
@@ -566,8 +602,12 @@ export const getEmailStats = async (req, res, next) => {
         totalSent,
         summary: {
           totalAccounts: accounts.length,
-          activeAccounts: accounts.filter((a) => !a.exhausted).length,
+          activeAccounts: accounts.filter((a) => a.available).length,
           exhaustedAccounts: accounts.filter((a) => a.exhausted).length,
+          circuitOpenAccounts: accounts.filter((a) => a.circuitState === 'OPEN').length,
+          connectedAccounts: accounts.filter((a) => a.connectivity?.status === 'connected').length,
+          failedAccounts: accounts.filter((a) => a.connectivity?.status === 'error').length,
+          untestedAccounts: accounts.filter((a) => !a.connectivity).length,
           brevoAccounts: accounts.filter((a) => a.provider === 'BREVO_API').length,
           smtpAccounts: accounts.filter((a) => a.provider === 'SMTP').length,
           totalSent,
@@ -579,7 +619,8 @@ export const getEmailStats = async (req, res, next) => {
           last24hFailed: h24Failure,
           failureRate24h,
         },
-        lastConnectivityCheck: getLastConnectivitySnapshot(),
+        outbox: outboxStatus.counts,
+        lastConnectivityCheck,
       },
     });
   } catch (err) {
@@ -788,6 +829,100 @@ export const sendEmailTest = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       data: result,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * GET /api/auth/diag/outbox
+ * List queued/retrying/dead-letter EmailOutbox jobs without exposing sensitive HTML bodies
+ */
+export const getEmailOutbox = async (req, res, next) => {
+  try {
+    const parsed = emailOutboxQuerySchema.safeParse({
+      page: req.query.page || undefined,
+      limit: req.query.limit || undefined,
+      status: req.query.status || undefined,
+    });
+
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false,
+        error: {
+          code: 'VAL_001',
+          message: parsed.error.issues[0]?.message || 'Invalid outbox query parameters',
+          statusCode: 400,
+        },
+      });
+    }
+
+    const outbox = await getEmailOutboxStatus(parsed.data);
+    return res.status(200).json({
+      success: true,
+      data: outbox,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/auth/diag/outbox/:id/retry
+ * Retry a specific queued or dead-letter email immediately
+ */
+export const retryEmailOutboxItem = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const actor = (req.user?.userId || req.user?.email || 'ADMIN_RETRY').toString();
+    const outcome = await retryOutboxJob(id, actor);
+
+    if (!outcome.found) {
+      const status = outcome.code === 'VAL_001' ? 400 : 404;
+      return res.status(status).json({
+        success: false,
+        error: {
+          code: outcome.code || 'DB_002',
+          message: outcome.error || 'Outbox item not found',
+          statusCode: status,
+        },
+      });
+    }
+
+    logger.audit('EMAIL_OUTBOX_RETRY', {
+      actor,
+      resource_id: id,
+      delivered: Boolean(outcome.delivered),
+      status: outcome.job?.status || null,
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: outcome,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/auth/diag/outbox/retry-all
+ * Reset all dead-letter and pending outbox items and run an immediate sweep
+ */
+export const retryAllEmailOutbox = async (req, res, next) => {
+  try {
+    const actor = (req.user?.userId || req.user?.email || 'ADMIN_RETRY').toString();
+    const summary = await retryAllFailedOutboxJobs();
+
+    logger.audit('EMAIL_OUTBOX_RETRY_ALL', {
+      actor,
+      ...summary,
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: summary,
     });
   } catch (err) {
     next(err);

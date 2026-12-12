@@ -26,6 +26,8 @@ const StudentList = () => {
   const [showActivate, setShowActivate] = useState(false);
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [bulkMentorError, setBulkMentorError] = useState('');
   const [selectedIds, setSelectedIds] = useState([]);
   const [showBulkDelete, setShowBulkDelete] = useState(false);
   const [showBulkActivate, setShowBulkActivate] = useState(false);
@@ -101,7 +103,7 @@ const StudentList = () => {
     if (user?.role !== 'admin') return;
     setRepairLoading(true);
     auditMasterContamination()
-      .then((res) => setRepairAudit(res.data?.data ?? null))
+      .then((res) => setRepairAudit(res?.data ?? null))
       .catch(() => setRepairAudit(null))
       .finally(() => setRepairLoading(false));
   }, [user?.role]);
@@ -110,16 +112,16 @@ const StudentList = () => {
     setRepairRunning(true);
     try {
       const res = await repairMasterContamination();
-      const { repaired, unresolvable } = res.data?.data ?? {};
-      const repairedCount = Array.isArray(repaired) ? repaired.length : 0;
-      const failCount = Array.isArray(unresolvable) ? unresolvable.length : 0;
+      const { repaired, unresolvable } = res?.data ?? {};
+      const repairedCount = Array.isArray(repaired) ? repaired.length : Number(repaired) || 0;
+      const failCount = Array.isArray(unresolvable) ? unresolvable.length : Number(unresolvable) || 0;
       if (repairedCount > 0) toast.success(`${repairedCount} student${repairedCount !== 1 ? 's' : ''} moved to the correct class.`);
       if (failCount > 0) toast.error(`${failCount} student${failCount !== 1 ? 's' : ''} could not be auto-assigned — check the logs.`);
       setRepairAudit(null);
       setShowRepairConfirm(false);
       fetchStudents(studentQueryParams);
     } catch (err) {
-      toast.error(err?.response?.data?.message || 'Repair failed — check server logs.');
+      toast.error(err?.message || 'Repair failed — check server logs.');
     } finally {
       setRepairRunning(false);
     }
@@ -134,6 +136,7 @@ const StudentList = () => {
   });
 
   const handleEditClick = (student) => {
+    setFormError('');
     setSelectedStudent(student);
     setFormData({
       rollNo: student.rollNo || '',
@@ -150,31 +153,51 @@ const StudentList = () => {
     setShowDelete(true);
   };
 
-  const handleCreateSubmit = async () => {
-    if (!formData.rollNo || !formData.name || !formData.classId) return toast.error('Required fields missing');
+  const handleCreateSubmit = async (e) => {
+    e?.preventDefault();
+    const rollNo = formData.rollNo.trim();
+    const name = formData.name.trim();
+    if (!rollNo || !name || !formData.classId) {
+      const msg = 'Roll Number, Full Name, and Academic Group are required.';
+      setFormError(msg);
+      return toast.error(msg);
+    }
+    setFormError('');
     setSubmitting(true);
     try {
-      await createStudent(formData);
+      await createStudent({ ...formData, rollNo, name, email: formData.email.trim() });
       toast.success('Student added successfully');
       setShowAdd(false);
       fetchStudents(studentQueryParams);
     } catch (err) {
-      toast.error(err?.message || 'Failed to add student');
+      const msg = err?.message || 'Failed to add student';
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleEditSubmit = async () => {
-    if (!formData.rollNo || !formData.name || !formData.classId) return toast.error('Required fields missing');
+  const handleEditSubmit = async (e) => {
+    e?.preventDefault();
+    const rollNo = formData.rollNo.trim();
+    const name = formData.name.trim();
+    if (!rollNo || !name || !formData.classId) {
+      const msg = 'Roll Number, Full Name, and Academic Group are required.';
+      setFormError(msg);
+      return toast.error(msg);
+    }
+    setFormError('');
     setSubmitting(true);
     try {
-      await updateStudent(selectedStudent._id, formData);
+      await updateStudent(selectedStudent._id, { ...formData, rollNo, name, email: formData.email.trim() });
       toast.success('Student updated successfully');
       setShowEdit(false);
       fetchStudents(studentQueryParams);
     } catch (err) {
-      toast.error(err?.message || 'Failed to update student');
+      const msg = err?.message || 'Failed to update student';
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -244,8 +267,14 @@ const StudentList = () => {
     }
   };
 
-  const handleBulkAssignMentor = async () => {
-    if (!bulkMentorId) return toast.error('Please select a mentor');
+  const handleBulkAssignMentor = async (e) => {
+    e?.preventDefault();
+    if (!bulkMentorId) {
+      const msg = 'Please select a mentor to assign.';
+      setBulkMentorError(msg);
+      return toast.error(msg);
+    }
+    setBulkMentorError('');
     setSubmitting(true);
     try {
       await bulkAssignMentor(selectedIds, bulkMentorId);
@@ -255,7 +284,9 @@ const StudentList = () => {
       setBulkMentorId('');
       fetchStudents(studentQueryParams);
     } catch (err) {
-      toast.error(err?.message || 'Failed to assign mentor');
+      const msg = err?.message || 'Failed to assign mentor';
+      setBulkMentorError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -438,11 +469,10 @@ const StudentList = () => {
         />
       )}
 
-      <Modal isOpen={showImport} onClose={() => setShowImport(false)} title="Bulk Student Import" size="4xl" bodyClassName="overflow-hidden flex flex-col p-4 sm:p-5">
+      <Modal isOpen={showImport} onClose={() => setShowImport(false)} title="Import Students" size="2xl" bodyClassName="overflow-y-auto overflow-x-hidden lg:overflow-hidden flex flex-col p-3.5 sm:p-5">
          <ImportStepper 
             type="students" 
             classes={classes}
-            contextLabel="Student Directory Sync" 
             onComplete={() => {
               setShowImport(false);
               fetchStudents(studentQueryParams);
@@ -450,24 +480,38 @@ const StudentList = () => {
          />
       </Modal>
 
-      <Modal isOpen={showAdd} onClose={() => setShowAdd(false)} title="Add Student">
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-4">
+      <Modal
+        isOpen={showAdd}
+        onClose={() => {
+          setShowAdd(false);
+          setFormError('');
+        }}
+        title="Add Student"
+        preventClose={submitting}
+      >
+        <form onSubmit={handleCreateSubmit} noValidate className="space-y-4">
+          {formError && (
+            <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-start gap-2">
+              <AlertCircle size={15} className="shrink-0 mt-0.5 text-red-500" />
+              <span>{formError}</span>
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-[10px] uppercase font-black tracking-widest text-muted-foreground mb-1">Roll Number</label>
-              <input type="text" value={formData.rollNo} onChange={e => setFormData({...formData, rollNo: e.target.value})} className="w-full h-11 px-4 border border-muted rounded-xl text-sm bg-offwhite/50 focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all" placeholder="e.g. 24691A32XX"/>
+              <label className="block text-[10px] uppercase font-black tracking-widest text-muted-foreground mb-1">Roll Number <span className="text-red-500">*</span></label>
+              <input type="text" value={formData.rollNo} onChange={e => setFormData({...formData, rollNo: e.target.value.toUpperCase()})} className="w-full h-11 px-4 border border-muted rounded-xl text-sm bg-offwhite/50 focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all font-mono" placeholder="e.g. 24691A32XX" required />
             </div>
             <div>
-              <label className="block text-[10px] uppercase font-black tracking-widest text-muted-foreground mb-1">Full Name</label>
-              <input type="text" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className="w-full h-11 px-4 border border-muted rounded-xl text-sm bg-offwhite/50 focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all" />
+              <label className="block text-[10px] uppercase font-black tracking-widest text-muted-foreground mb-1">Full Name <span className="text-red-500">*</span></label>
+              <input type="text" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className="w-full h-11 px-4 border border-muted rounded-xl text-sm bg-offwhite/50 focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all" placeholder="Student full name" required />
             </div>
           </div>
           <div>
             <label className="block text-[10px] uppercase font-black tracking-widest text-muted-foreground mb-1">Email</label>
-            <input type="email" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} className="w-full h-11 px-4 border border-muted rounded-xl text-sm bg-offwhite/50 focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all" placeholder="student@example.com" />
+            <input type="email" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} className="w-full h-11 px-4 border border-muted rounded-xl text-sm bg-offwhite/50 focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all" placeholder="student@mits.ac.in" />
           </div>
           <div>
-            <label className="block text-[10px] uppercase font-black tracking-widest text-muted-foreground mb-1">Academic Group</label>
+            <label className="block text-[10px] uppercase font-black tracking-widest text-muted-foreground mb-1">Academic Group <span className="text-red-500">*</span></label>
             <SearchableSelect 
               options={classes.map(c => ({
                 value: c._id,
@@ -479,23 +523,37 @@ const StudentList = () => {
               placeholder="Select a class..."
             />
           </div>
-          <div className="flex justify-end gap-3 pt-4 border-t border-muted/30">
-            <Button variant="ghost" onClick={() => setShowAdd(false)}>Cancel</Button>
-            <Button variant="primary" onClick={handleCreateSubmit} loading={submitting}>Add Student</Button>
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-4 border-t border-muted/30">
+            <Button type="button" variant="ghost" onClick={() => { setShowAdd(false); setFormError(''); }} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+            <Button type="submit" variant="primary" loading={submitting} className="w-full sm:w-auto">Add Student</Button>
           </div>
-        </div>
+        </form>
       </Modal>
 
-      <Modal isOpen={showEdit} onClose={() => setShowEdit(false)} title="Update Student Record">
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-4">
+      <Modal
+        isOpen={showEdit}
+        onClose={() => {
+          setShowEdit(false);
+          setFormError('');
+        }}
+        title="Update Student Record"
+        preventClose={submitting}
+      >
+        <form onSubmit={handleEditSubmit} noValidate className="space-y-4">
+          {formError && (
+            <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-start gap-2">
+              <AlertCircle size={15} className="shrink-0 mt-0.5 text-red-500" />
+              <span>{formError}</span>
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-               <label className="block text-[10px] uppercase font-black tracking-widest text-muted-foreground mb-1">Roll Number</label>
-               <input type="text" value={formData.rollNo} onChange={e => setFormData({...formData, rollNo: e.target.value})} className="w-full h-11 px-4 border border-muted rounded-xl text-sm bg-offwhite/50 focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all"/>
+               <label className="block text-[10px] uppercase font-black tracking-widest text-muted-foreground mb-1">Roll Number <span className="text-red-500">*</span></label>
+               <input type="text" value={formData.rollNo} onChange={e => setFormData({...formData, rollNo: e.target.value.toUpperCase()})} className="w-full h-11 px-4 border border-muted rounded-xl text-sm bg-offwhite/50 focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all font-mono" required />
             </div>
             <div>
-               <label className="block text-[10px] uppercase font-black tracking-widest text-muted-foreground mb-1">Full Name</label>
-               <input type="text" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className="w-full h-11 px-4 border border-muted rounded-xl text-sm bg-offwhite/50 focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all" />
+               <label className="block text-[10px] uppercase font-black tracking-widest text-muted-foreground mb-1">Full Name <span className="text-red-500">*</span></label>
+               <input type="text" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className="w-full h-11 px-4 border border-muted rounded-xl text-sm bg-offwhite/50 focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all" required />
             </div>
           </div>
           <div>
@@ -503,7 +561,7 @@ const StudentList = () => {
             <input type="email" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} className="w-full h-11 px-4 border border-muted rounded-xl text-sm bg-offwhite/50 focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all" />
           </div>
           <div>
-            <label className="block text-[10px] uppercase font-black tracking-widest text-muted-foreground mb-1">Academic Group</label>
+            <label className="block text-[10px] uppercase font-black tracking-widest text-muted-foreground mb-1">Academic Group <span className="text-red-500">*</span></label>
             <SearchableSelect 
               options={classes.map(c => ({
                 value: c._id,
@@ -515,18 +573,18 @@ const StudentList = () => {
               placeholder="Select a class..."
             />
           </div>
-          <div className="flex justify-end gap-3 pt-4 border-t border-muted/30">
-            <Button variant="ghost" onClick={() => setShowEdit(false)}>Cancel</Button>
-            <Button variant="primary" onClick={handleEditSubmit} loading={submitting}>Save Changes</Button>
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-4 border-t border-muted/30">
+            <Button type="button" variant="ghost" onClick={() => { setShowEdit(false); setFormError(''); }} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+            <Button type="submit" variant="primary" loading={submitting} className="w-full sm:w-auto">Save Changes</Button>
           </div>
-        </div>
+        </form>
       </Modal>
 
       <ConfirmModal
         isOpen={showDelete}
         onClose={() => setShowDelete(false)}
         onConfirm={handleDeleteConfirm}
-        title="Student Clearance Details"
+        title="Archive Student Record"
         description={`You are about to archive the account for ${selectedStudent?.name}. They will be removed from all future clearance operations.`}
         confirmText="Archive"
         isDestructive={true}
@@ -565,11 +623,25 @@ const StudentList = () => {
       />
 
 
-      <Modal isOpen={showBulkMentor} onClose={() => setShowBulkMentor(false)} title="Bulk Mentor Assignment">
-        <div className="space-y-4">
+      <Modal
+        isOpen={showBulkMentor}
+        onClose={() => {
+          setShowBulkMentor(false);
+          setBulkMentorError('');
+        }}
+        title="Bulk Mentor Assignment"
+        preventClose={submitting}
+      >
+        <form onSubmit={handleBulkAssignMentor} className="space-y-4">
           <p className="text-sm text-muted-foreground">Assign a mentor to the {selectedIds.length} selected students.</p>
+          {bulkMentorError && (
+            <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-start gap-2">
+              <AlertCircle size={15} className="shrink-0 mt-0.5 text-red-500" />
+              <span>{bulkMentorError}</span>
+            </div>
+          )}
           <div>
-            <label className="block text-[10px] uppercase font-black tracking-widest text-muted-foreground mb-1">Select Mentor</label>
+            <label className="block text-[10px] uppercase font-black tracking-widest text-muted-foreground mb-1">Select Mentor <span className="text-red-500">*</span></label>
             <SearchableSelect 
               options={faculty.filter(f => f.roleTags?.includes('mentor')).map(f => ({
                 value: f._id,
@@ -581,11 +653,11 @@ const StudentList = () => {
               placeholder="Select a faculty member..."
             />
           </div>
-          <div className="flex justify-end gap-3 pt-4 border-t border-muted/30">
-            <Button variant="ghost" onClick={() => setShowBulkMentor(false)}>Cancel</Button>
-            <Button variant="primary" onClick={handleBulkAssignMentor} loading={submitting}>Assign Mentor</Button>
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-4 border-t border-muted/30">
+            <Button type="button" variant="ghost" onClick={() => { setShowBulkMentor(false); setBulkMentorError(''); }} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+            <Button type="submit" variant="primary" loading={submitting} className="w-full sm:w-auto">Assign Mentor</Button>
           </div>
-        </div>
+        </form>
       </Modal>
 
       {/* ── Repair Confirm Modal ──────────────────────────────────────────── */}

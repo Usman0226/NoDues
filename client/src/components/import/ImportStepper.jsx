@@ -13,7 +13,6 @@ import {
   Search,
   CheckCircle2,
   X,
-  FileSpreadsheet,
   Sparkles,
   Users,
   ChevronDown
@@ -29,61 +28,56 @@ import { toast } from 'react-hot-toast';
 import { useUI } from '../../hooks/useUI';
 
 const STEPS = [
-  { label: 'Upload Spreadsheet', icon: Upload },
-  { label: 'Validate & Preview', icon: Eye },
-  { label: 'Confirm Import', icon: Check },
+  { label: 'Upload', icon: Upload },
+  { label: 'Preview', icon: Eye },
+  { label: 'Confirm', icon: Check },
 ];
 
 const TYPE_CONFIG = {
   students: {
-    title: 'Student Roster Ingestion',
-    badge: 'Student Cohort',
-    description: 'Bulk register or update candidate profiles with automatic roll number expansion and duplicate checks.',
+    title: 'Upload Student List',
+    description: 'Upload an Excel or CSV file to add or update students.',
     columns: [
-      { name: 'Roll No', required: true, desc: 'Alphanumeric roll number (e.g. 25MRA07001 or range 25MRA01-25MRA60)' },
-      { name: 'Full Name', required: true, desc: 'Official candidate name as per academic records' },
-      { name: 'Email Address', required: false, desc: 'Student email (auto-derived if omitted)' },
+      { name: 'Roll No', required: true },
+      { name: 'Full Name', required: true },
+      { name: 'Email', required: false },
     ],
-    rangeHint: 'Entering roll ranges like 25MRA01-25MRA60 will automatically unpack all individual student rows.'
+    rangeHint: 'Tip: Roll ranges like 25MRA01-60 are expanded automatically.'
   },
   faculty: {
-    title: 'Faculty Ledger Ingestion',
-    badge: 'Faculty Directory',
-    description: 'Bulk register staff accounts and associate with department ledgers.',
+    title: 'Upload Faculty List',
+    description: 'Upload an Excel or CSV file with your faculty details.',
     columns: [
-      { name: 'Employee ID', required: true, desc: 'Unique staff identifier (e.g. EMP-2024-01)' },
-      { name: 'Full Name', required: true, desc: 'Faculty member title and full name' },
-      { name: 'Email Address', required: true, desc: 'Official institutional login email' },
-      { name: 'Department', required: false, desc: 'Department code or designation' },
+      { name: 'Employee ID', required: true },
+      { name: 'Full Name', required: true },
+      { name: 'Email', required: true },
+      { name: 'Department', required: false },
     ]
   },
   subjects: {
-    title: 'Curriculum Subjects Ingestion',
-    badge: 'Academic Curriculum',
-    description: 'Import curriculum subjects and map them to syllabus courses.',
+    title: 'Upload Subject List',
+    description: 'Upload an Excel or CSV file to add courses to the catalog.',
     columns: [
-      { name: 'Subject Code', required: true, desc: 'Course catalog code (e.g. 25BACOMTCO1)' },
-      { name: 'Subject Name', required: true, desc: 'Full course title' },
-      { name: 'Semester', required: true, desc: 'Semester number (1-8)' },
-      { name: 'Elective', required: false, desc: 'TRUE / FALSE or Core / Elective' },
+      { name: 'Subject Code', required: true },
+      { name: 'Subject Name', required: true },
+      { name: 'Semester', required: true },
+      { name: 'Elective', required: false },
     ]
   },
   electives: {
-    title: 'Elective Selection Mapping',
-    badge: 'Student Electives',
-    description: 'Bulk assign students to specific elective subject offerings.',
+    title: 'Upload Student Electives',
+    description: 'Upload an Excel or CSV file assigning students to electives.',
     columns: [
-      { name: 'Roll No', required: true, desc: 'Enrolled student roll number' },
-      { name: 'Subject Code', required: true, desc: 'Offered elective subject code' },
+      { name: 'Roll No', required: true },
+      { name: 'Subject Code', required: true },
     ]
   },
   mentors: {
-    title: 'Mentor Allocation Matrix',
-    badge: 'Mentorship Ledger',
-    description: 'Bulk allocate students to their designated faculty mentors.',
+    title: 'Upload Mentor List',
+    description: 'Upload an Excel or CSV file matching students with mentors.',
     columns: [
-      { name: 'Roll No', required: true, desc: 'Student identifier' },
-      { name: 'Mentor Identifier', required: true, desc: 'Faculty mentor employee ID or name' },
+      { name: 'Roll No', required: true },
+      { name: 'Mentor ID', required: true },
     ]
   }
 };
@@ -123,7 +117,7 @@ const AuxiliarySheetsDropdown = ({ sheets = [], activeSheetName, onSelect }) => 
       {open && (
         <div className="absolute left-0 mt-1 w-52 rounded-xl bg-white border border-zinc-200/90 shadow-xl z-[1200] overflow-hidden p-1 text-left animate-in fade-in zoom-in-95 duration-100">
           <div className="px-2 py-1 text-[9px] font-black uppercase tracking-wider text-zinc-400">
-            Non-Roster Worksheets
+            Other Sheets
           </div>
           {sheets.map((s) => {
             const count = s.rows?.length || s.valid?.length || s.summary?.total || 0;
@@ -652,16 +646,16 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
         <div className="flex flex-col gap-0.5">
           {row.isValid ? (
             <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-100/80 text-emerald-700 text-[9px] font-bold w-fit">
-              <CheckCircle2 size={10} className="text-emerald-500" /> Compliant
+              <CheckCircle2 size={10} className="text-emerald-500" /> Valid
             </span>
           ) : (
             <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-rose-50 border border-rose-100 text-rose-700 text-[9px] font-bold w-fit" title={row.errors?.[0]}>
               <AlertTriangle size={10} className="text-rose-500 shrink-0" />
-              <span className="truncate max-w-[170px]">{row.errors?.[0] || 'Validation Error'}</span>
+              <span className="truncate max-w-[170px]">{row.errors?.[0] || 'Needs Fix'}</span>
             </span>
           )}
           {row.isExpanded && row.isValid && (
-            <span className="text-[8px] font-bold text-indigo-400 uppercase tracking-wider ml-1">Range expansion</span>
+            <span className="text-[8px] font-bold text-indigo-400 uppercase tracking-wider ml-1">Range expanded</span>
           )}
         </div>
       )
@@ -671,30 +665,10 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
   }, [type]);
 
   return (
-    <div className="w-full h-full flex-1 min-h-0 flex flex-col">
-      {/* Sleek, Compact Stepper Progress Header */}
-      <div className="shrink-0 mb-3 pb-2 border-b border-zinc-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          {rosterSheets.length > 1 ? (
-            <span className="px-2.5 py-1 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-900 text-xs font-black tracking-tight flex items-center gap-1.5 shadow-2xs">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              Multi-Cohort: {rosterSheets.length} Classes Detected ({totalBatchValidCount} Students)
-            </span>
-          ) : currentClassObj ? (
-            <span className="px-2.5 py-1 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-900 text-xs font-black tracking-tight flex items-center gap-1.5 shadow-2xs">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              Class: {currentClassObj.name} {currentClassObj.semester ? `(Sem ${currentClassObj.semester})` : ''}
-            </span>
-          ) : contextLabel ? (
-            <span className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-100/80 text-indigo-700 text-xs font-black tracking-tight flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 animate-pulse" />
-              {contextLabel}
-            </span>
-          ) : null}
-        </div>
-
-        {/* Compact Segmented Stepper */}
-        <div className="flex items-center gap-1 sm:gap-2">
+    <div className="w-full lg:h-full lg:flex-1 lg:min-h-0 flex flex-col">
+      {/* Compact Stepper Header */}
+      <div className="shrink-0 mb-4 pb-3 border-b border-zinc-100 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           {STEPS.map((step, i) => {
             const isActive = i === currentStep;
             const isCompleted = i < currentStep;
@@ -702,163 +676,147 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
             return (
               <React.Fragment key={i}>
                 {i > 0 && (
-                  <div className={`h-0.5 w-3 sm:w-6 rounded-full transition-colors duration-300 ${isCompleted ? 'bg-indigo-600' : 'bg-zinc-200'}`} />
+                  <div className={`h-0.5 w-3 sm:w-5 rounded-full transition-colors ${isCompleted ? 'bg-indigo-600' : 'bg-zinc-200'}`} />
                 )}
                 <div 
-                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold transition-all duration-200 ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold transition-all ${
                     isActive 
-                      ? 'bg-navy text-white shadow-xs ring-2 ring-navy/20' 
+                      ? 'bg-navy text-white shadow-xs' 
                       : isCompleted 
                         ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' 
-                        : 'bg-zinc-100 text-zinc-400'
+                        : 'bg-zinc-100 text-zinc-500'
                   }`}
                 >
                   <span className="flex items-center justify-center w-3.5 h-3.5 rounded-full text-[10px] font-black">
                     {isCompleted ? <Check size={11} strokeWidth={3} /> : i + 1}
                   </span>
-                  <span className="hidden sm:inline tracking-tight text-[11px]">{step.label}</span>
+                  <span className="tracking-tight text-[11px]">{step.label}</span>
                 </div>
               </React.Fragment>
             );
           })}
         </div>
+
+        {(rosterSheets.length > 1 || currentClassObj || contextLabel) && (
+          <div className="text-[11px] font-semibold text-zinc-500 truncate max-w-full">
+            {rosterSheets.length > 1
+              ? `${rosterSheets.length} classes detected · ${totalBatchValidCount} students`
+              : currentClassObj
+                ? `Class: ${currentClassObj.name}${currentClassObj.semester ? ` (Sem ${currentClassObj.semester})` : ''}`
+                : contextLabel}
+          </div>
+        )}
       </div>
 
-      <div className="flex-1 min-h-0 flex flex-col">
-        {/* STEP 0: Dual-Column Upload & Guidelines Workspace */}
+      <div className="lg:flex-1 lg:min-h-0 flex flex-col">
+        {/* STEP 0: Clean, clutter-free upload workspace (upload first on mobile) */}
         {currentStep === 0 && (
-          <div className="flex-1 min-h-0 flex flex-col animate-in fade-in duration-200">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch h-full">
-              
-              {/* LEFT COLUMN: Context, Schema & Download Card (5 cols on lg) */}
-              <div className="lg:col-span-5 flex flex-col gap-3 h-full">
-                
-                {/* Information & Schema Card */}
-                <div className="flex-1 min-h-0 p-4 rounded-xl bg-gradient-to-br from-slate-50/80 via-white to-indigo-50/20 border border-zinc-200/80 shadow-xs flex flex-col justify-between gap-3">
-                  <div className="flex flex-col gap-2">
+          <div className="animate-in fade-in duration-200">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-stretch">
+
+              {/* RIGHT ON DESKTOP / FIRST ON MOBILE: Primary Action (Class Picker + Upload Box) */}
+              <div className="order-1 lg:order-2 lg:col-span-7 flex flex-col gap-3">
+                {type === 'students' && !propClassId && (
+                  <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="px-2 py-0.5 rounded-md bg-indigo-100/70 text-indigo-700 text-[9px] font-black uppercase tracking-wider">
-                        {config.badge}
-                      </span>
-                      <span className="text-[10px] font-semibold text-muted-foreground">Format: .xlsx, .csv</span>
+                      <label className="text-xs font-bold text-navy flex items-center gap-1.5">
+                        <Users size={13} className="text-indigo-600" />
+                        Select Class <span className="text-rose-500">*</span>
+                      </label>
+                      {currentClassObj && (
+                        <span className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1">
+                          <Check size={11} /> {currentClassObj.name} (Sem {currentClassObj.semester})
+                        </span>
+                      )}
                     </div>
-
-                    <div>
-                      <h3 className="text-sm font-black text-navy tracking-tight leading-tight">
-                        {config.title}
-                      </h3>
-                      <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug">
-                        {config.description}
-                      </p>
-                    </div>
-
-                    {/* Target Academic Section Picker (When launched from global list) */}
-                    {type === 'students' && !propClassId && (
-                      <div className="p-2.5 rounded-xl bg-white border border-indigo-200/90 shadow-2xs flex flex-col gap-1 ring-2 ring-indigo-500/10">
-                        <div className="flex items-center justify-between">
-                          <label className="text-[10px] font-black uppercase tracking-wider text-navy flex items-center gap-1.5">
-                            <Users size={12} className="text-indigo-600" />
-                            Target Academic Section
-                          </label>
-                          <span className="text-[9px] font-bold text-rose-500 bg-rose-50 px-1.5 py-0.2 rounded">Required</span>
-                        </div>
-                        <SearchableSelect
-                          options={availableClasses.map((c) => ({
-                            value: c._id,
-                            label: `${c.name} (Semester ${c.semester})`,
-                            subLabel: `${c.academicYear || ''} • ${c.departmentId?.name || ''}`
-                          }))}
-                          value={effectiveClassId}
-                          onChange={(val) => {
-                            setSelectedClassId(val);
-                            setError(null);
-                          }}
-                          placeholder={loadingClasses ? 'Loading academic groups...' : 'Choose Class (e.g. CSD-A, CSE-B)...'}
-                          disabled={loadingClasses}
-                          className="text-xs"
-                        />
-                        {currentClassObj && (
-                          <p className="text-[10px] text-emerald-700 font-bold flex items-center gap-1 mt-0.5">
-                            <Check size={10} className="text-emerald-600" />
-                            Destination: {currentClassObj.name} (Sem {currentClassObj.semester})
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Schema Requirements Checklist */}
-                    <div className="flex flex-col gap-1 pt-1.5 border-t border-zinc-100">
-                      <p className="text-[9px] font-black uppercase tracking-widest text-zinc-400">
-                        Required Columns in Sheet
-                      </p>
-                      <div className="flex flex-col gap-1">
-                        {config.columns.map((col, idx) => (
-                          <div key={idx} className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white border border-zinc-100/80 text-left shadow-2xs">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${col.required ? 'bg-indigo-600' : 'bg-zinc-300'}`} />
-                              <span className="font-mono text-xs font-bold text-navy truncate">{col.name}</span>
-                            </div>
-                            <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded shrink-0 ml-2 ${col.required ? 'text-rose-600 bg-rose-50' : 'text-zinc-400 bg-zinc-50'}`}>
-                              {col.required ? 'Required' : 'Optional'}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
+                    <SearchableSelect
+                      options={availableClasses.map((c) => ({
+                        value: c._id,
+                        label: `${c.name} (Semester ${c.semester})`,
+                        subLabel: `${c.academicYear || ''} · ${c.departmentId?.name || ''}`
+                      }))}
+                      value={effectiveClassId}
+                      onChange={(val) => {
+                        setSelectedClassId(val);
+                        setError(null);
+                      }}
+                      placeholder={loadingClasses ? 'Loading classes...' : 'Choose class (e.g. CSD-A, CSE-B)...'}
+                      disabled={loadingClasses}
+                      className="text-xs"
+                    />
                   </div>
+                )}
 
-                  {/* Smart Feature Callout (e.g. Range Expansion) */}
-                  {config.rangeHint && (
-                    <div className="p-2.5 rounded-lg bg-indigo-50/70 border border-indigo-100 flex items-center gap-2 mt-auto">
-                      <Sparkles size={14} className="text-indigo-600 shrink-0" />
-                      <p className="text-[10px] text-indigo-900 leading-tight">
-                        <span className="font-bold">Smart Range Parser:</span> Range formats like <code className="bg-white/80 px-1 py-0.2 rounded font-mono font-bold text-indigo-800">25MRA01-60</code> are auto-expanded.
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {/* Download Template Bar */}
-                <div className="shrink-0 p-3 rounded-xl bg-white border border-zinc-200/80 shadow-xs flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5 text-left">
-                    <div className="p-2 rounded-lg bg-indigo-50 text-indigo-600 shrink-0">
-                      <FileSpreadsheet size={18} />
-                    </div>
-                    <div>
-                      <p className="text-xs font-bold text-navy leading-none">Official Excel Template</p>
-                      <p className="text-[10px] text-muted-foreground mt-0.5">Pre-configured with column headers</p>
-                    </div>
-                  </div>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="h-8 gap-1.5 shrink-0 bg-zinc-50 hover:bg-zinc-100 text-xs font-bold text-navy border border-zinc-200 px-3 py-1 cursor-pointer"
-                    onClick={handleDownloadTemplate}
-                    disabled={downloading}
-                  >
-                    {downloading ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
-                    {downloading ? 'Downloading...' : 'Download .xlsx'}
-                  </Button>
-                </div>
-
-              </div>
-
-              {/* RIGHT COLUMN: Interactive Drag & Drop Zone (7 cols on lg) */}
-              <div className="lg:col-span-7 flex flex-col h-full min-h-0">
                 <FileDropzone 
                   file={currentFile}
                   onFileSelect={handleFileUpload} 
                   loading={loading}
-                  className="flex-1 w-full h-full min-h-[320px] flex flex-col items-center justify-center p-6 bg-gradient-to-b from-white to-zinc-50/40"
-                  title="Upload Spreadsheet"
-                  subtitle="Drag & drop your .xlsx or .csv roster file here, or click to browse"
+                  accept=".xlsx,.csv"
+                  className="flex-1 w-full min-h-[170px] sm:min-h-[210px] lg:min-h-[280px] flex flex-col items-center justify-center p-5 sm:p-6 bg-slate-50/40"
+                  title="Choose Excel or CSV File"
+                  subtitle="Drag & drop your file here, or click to browse (.xlsx, .csv)"
+                  loadingTitle="Checking your file..."
+                  loadingSubtitle="Validating rows and column names"
                 />
+
                 {error && (
-                  <div className="mt-2.5 p-2.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center gap-2 text-rose-800 shrink-0">
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex items-center gap-2 text-rose-800 shrink-0">
                     <AlertTriangle className="text-rose-600 shrink-0" size={14} />
-                    <p className="text-xs font-bold">{error}</p>
+                    <p className="text-xs font-semibold">{error}</p>
                   </div>
                 )}
+              </div>
+
+              {/* LEFT ON DESKTOP / SECOND ON MOBILE: Flat Guidelines & Template Link */}
+              <div className="order-2 lg:order-1 lg:col-span-5 flex flex-col justify-between gap-4 p-4 sm:p-5 rounded-xl bg-slate-50/80 border border-zinc-200/80">
+                <div className="space-y-3.5">
+                  <div>
+                    <h3 className="text-sm font-black text-navy">{config.title}</h3>
+                    <p className="text-xs text-zinc-500 mt-1 leading-relaxed">
+                      {config.description}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-[11px] font-bold text-zinc-500 mb-2">
+                      Columns in your sheet:
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {config.columns.map((col, idx) => (
+                        <span
+                          key={idx}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+                            col.required
+                              ? 'bg-white border-zinc-200 text-navy'
+                              : 'bg-white/60 border-zinc-200/60 text-zinc-500'
+                          }`}
+                        >
+                          {col.name}
+                          {col.required && <span className="text-rose-500 font-bold">*</span>}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  {config.rangeHint && (
+                    <p className="text-[11px] text-indigo-800 bg-indigo-50/70 border border-indigo-100 rounded-lg px-3 py-2 leading-snug flex items-start gap-2">
+                      <Sparkles size={13} className="text-indigo-600 shrink-0 mt-0.5" />
+                      <span>{config.rangeHint}</span>
+                    </p>
+                  )}
+                </div>
+
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="w-full h-9 gap-2 bg-white hover:bg-zinc-50 text-xs font-bold text-navy border border-zinc-200 cursor-pointer"
+                  onClick={handleDownloadTemplate}
+                  disabled={downloading}
+                >
+                  {downloading ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                  {downloading ? 'Downloading Template...' : 'Download Sample Excel (.xlsx)'}
+                </Button>
               </div>
 
             </div>
@@ -867,7 +825,7 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
 
         {/* STEP 1: Full-Width High-Density Workspace (Validation & Preview) */}
         {currentStep === 1 && (
-          <div className="flex-1 min-h-0 flex flex-col justify-between gap-2.5 animate-in fade-in duration-200">
+          <div className="lg:flex-1 lg:min-h-0 flex flex-col justify-between gap-2.5 animate-in fade-in duration-200">
             
             {/* Contextual Error Alert if sheet switch or sync failed */}
             {error && (
@@ -886,8 +844,8 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
             {previewData?.sheets?.length > 1 ? (
               <div className="shrink-0 p-1.5 sm:p-2 rounded-xl bg-slate-50 border border-slate-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
                 {/* Section Cohort Tabs with Inline Mappings */}
-                <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                  <div className="flex items-center gap-1 p-0.5 bg-white border border-slate-200 rounded-lg shadow-2xs">
+                <div className="flex items-center gap-1.5 flex-wrap min-w-0 max-w-full">
+                  <div className="flex items-center gap-1 p-0.5 bg-white border border-slate-200 rounded-lg shadow-2xs overflow-x-auto max-w-full">
                     {rosterSheets.map((s) => {
                       const isActive = s.sheetName === activeSheetObj.sheetName;
                       const isChecked = selectedSheetNames.has(s.sheetName);
@@ -970,12 +928,12 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
               </div>
             ) : (
               /* Single-Sheet Clean Health Strip */
-              <div className="shrink-0 p-2 rounded-xl bg-slate-50 border border-slate-200/90 flex items-center justify-between gap-2 shadow-2xs">
+              <div className="shrink-0 p-2 rounded-xl bg-slate-50 border border-slate-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
                 <div className="flex items-center gap-2 min-w-0">
                   <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-zinc-200 text-xs font-bold text-navy shadow-2xs">
-                    <span className="text-zinc-500 font-normal">Target Class:</span>
+                    <span className="text-zinc-500 font-normal">Class:</span>
                     <strong className="text-indigo-600 font-mono">
-                      {currentClassObj ? `${currentClassObj.name} (Sem ${currentClassObj.semester})` : (contextLabel || 'Directory Sync')}
+                      {currentClassObj ? `${currentClassObj.name} (Sem ${currentClassObj.semester})` : (contextLabel || 'Selected List')}
                     </strong>
                   </div>
                 </div>
@@ -999,10 +957,10 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
             <div className="flex-1 min-h-0 flex flex-col gap-1.5">
               
               {/* Toolbar: Filter Tabs + Search */}
-              <div className="shrink-0 flex items-center justify-between gap-2">
+              <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 
                 {/* Segmented Filter Tabs */}
-                <div className="flex items-center gap-1 p-0.5 bg-zinc-100 rounded-lg w-fit border border-zinc-200/70">
+                <div className="flex items-center gap-1 p-0.5 bg-zinc-100 rounded-lg w-full sm:w-fit overflow-x-auto border border-zinc-200/70">
                   <button
                     type="button"
                     onClick={() => setFilterTab('all')}
@@ -1043,7 +1001,7 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
                 </div>
 
                 {/* Inline Search Bar */}
-                <div className="relative w-48 sm:w-56">
+                <div className="relative w-full sm:w-56">
                   <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-400" />
                   <input 
                     type="text" 
@@ -1066,7 +1024,7 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
               </div>
 
               {/* High-Density Data Grid Container with Dynamic Flex Expansion & Scoped Internal Scroll */}
-              <div className="flex-1 min-h-0 rounded-xl border border-zinc-200/90 overflow-hidden bg-white shadow-xs flex flex-col">
+              <div className="flex-1 min-h-[220px] max-h-[42dvh] lg:max-h-none lg:min-h-0 rounded-xl border border-zinc-200/90 overflow-hidden bg-white shadow-xs flex flex-col">
                 <div className="flex-1 min-h-0 overflow-x-auto overflow-y-auto scrollbar-thin scrollbar-thumb-zinc-300">
                   {filteredRows.length > 0 ? (
                     <Table 
@@ -1094,11 +1052,11 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
             </div>
 
             {/* LEVEL 3: Dedicated Modal Action Footer (Permanently Visible, Non-Scrollable) */}
-            <div className="shrink-0 pt-2.5 border-t border-zinc-200 flex items-center justify-between gap-3">
+            <div className="shrink-0 pt-2.5 border-t border-zinc-200 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
               <Button 
                 variant="secondary" 
                 size="sm"
-                className="h-8.5 px-3 text-xs font-bold text-navy gap-1.5 bg-zinc-50 border border-zinc-200 hover:bg-zinc-100 cursor-pointer"
+                className="h-9 sm:h-8.5 w-full sm:w-auto px-3 text-xs font-bold text-navy gap-1.5 bg-zinc-50 border border-zinc-200 hover:bg-zinc-100 cursor-pointer"
                 onClick={() => {
                   setCurrentFile(null);
                   setPreviewData(null);
@@ -1110,7 +1068,7 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
                 <RefreshCw size={11} /> Choose Different File
               </Button>
 
-              <div className="flex items-center justify-end gap-2">
+              <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto">
                 <Button 
                   variant="ghost" 
                   size="sm"
@@ -1142,7 +1100,7 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
                         setIsBatchMode(true);
                         setCurrentStep(2);
                       }}
-                      className="h-8.5 px-4 text-xs font-black uppercase tracking-wider gap-1.5 shadow-sm bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="h-9 sm:h-8.5 w-full sm:w-auto px-4 text-xs font-black uppercase tracking-wider gap-1.5 shadow-sm bg-indigo-600 hover:bg-indigo-700 text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       loading={loading}
                     >
                       Import All {totalBatchValidCount} Students ({selectedRosterSheets.length} Classes) <ArrowRight size={13} />
@@ -1157,7 +1115,7 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
                       setIsBatchMode(false);
                       setCurrentStep(2);
                     }}
-                    className="h-8.5 px-4 text-xs font-black uppercase tracking-wider gap-1.5 shadow-sm bg-navy hover:bg-navy/90 text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="h-9 sm:h-8.5 w-full sm:w-auto px-4 text-xs font-black uppercase tracking-wider gap-1.5 shadow-sm bg-navy hover:bg-navy/90 text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     loading={loading}
                   >
                     {validCount > 0 ? (
@@ -1184,9 +1142,9 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
                     <RefreshCw size={16} className="text-navy/40 animate-pulse" />
                   </div>
                 </div>
-                <h3 className="text-lg font-black text-navy mb-1 uppercase tracking-tight">Syncing Directory Records</h3>
+                <h3 className="text-lg font-black text-navy mb-1 uppercase tracking-tight">Saving Records</h3>
                 <p className="text-muted-foreground text-xs leading-relaxed max-w-[260px]">
-                  Writing validated entries to the database.
+                  Adding your validated records to the system.
                 </p>
               </div>
             ) : isBatchMode ? (
@@ -1194,9 +1152,9 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
                 <div className="h-12 w-12 rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center mx-auto mb-3 border border-indigo-100 shadow-sm shadow-indigo-100/50">
                   <Check size={24} strokeWidth={2.5} />
                 </div>
-                <h3 className="text-lg font-black text-navy mb-1 tracking-tight">Ready for One-Shot Multi-Class Ingestion</h3>
+                <h3 className="text-lg font-black text-navy mb-1 tracking-tight">Ready to Import All Classes</h3>
                 <p className="text-muted-foreground text-xs max-w-[360px] mx-auto leading-relaxed mb-4">
-                  You are about to commit <span className="text-navy font-bold">{totalBatchValidCount} validated students</span> across <span className="text-navy font-bold">{selectedRosterSheets.length} classes</span> in a single atomic transaction:
+                  You are about to add <span className="text-navy font-bold">{totalBatchValidCount} students</span> across <span className="text-navy font-bold">{selectedRosterSheets.length} classes</span>:
                 </p>
 
                 {error && (
@@ -1212,7 +1170,7 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
                     const cId = sheetClassOverrides[s.sheetName] || s.targetClass?._id;
                     const cObj = availableClasses.find((c) => c._id === cId) || s.targetClass;
                     return (
-                      <div key={s.sheetName} className="flex items-center justify-between p-2 rounded-lg bg-zinc-50 border border-zinc-200/80 text-left text-xs">
+                      <div key={s.sheetName} className="flex flex-wrap items-center justify-between gap-1.5 p-2 rounded-lg bg-zinc-50 border border-zinc-200/80 text-left text-xs">
                         <span className="font-bold text-navy">{s.sheetName}</span>
                         <span className="text-indigo-600 font-semibold font-mono text-[11px]">→ {cObj ? `${cObj.name} (Sem ${cObj.semester})` : 'Unassigned'}</span>
                         <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">{s.valid?.length || 0} students</span>
@@ -1245,9 +1203,9 @@ const ImportStepper = ({ type = 'students', classId: propClassId, classes: propC
                 <div className="h-12 w-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-3 border border-emerald-100 shadow-sm shadow-emerald-100/50">
                   <Check size={24} strokeWidth={2.5} />
                 </div>
-                <h3 className="text-lg font-black text-navy mb-1 tracking-tight">Ready to Commit</h3>
+                <h3 className="text-lg font-black text-navy mb-1 tracking-tight">Confirm Import</h3>
                 <p className="text-muted-foreground text-xs max-w-[320px] mx-auto leading-relaxed mb-4">
-                  You are about to commit <span className="text-navy font-bold">{validCount} validated record{validCount > 1 ? 's' : ''}</span> into <span className="text-navy font-bold">{currentClassObj ? `${currentClassObj.name} (Sem ${currentClassObj.semester || '?'})` : (contextLabel || 'the directory')}</span>.
+                  Add <span className="text-navy font-bold">{validCount} valid record{validCount > 1 ? 's' : ''}</span> into <span className="text-navy font-bold">{currentClassObj ? `${currentClassObj.name} (Sem ${currentClassObj.semester || '?'})` : (contextLabel || 'this list')}</span>?
                 </p>
 
                 {error && (

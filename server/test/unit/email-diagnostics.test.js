@@ -7,8 +7,11 @@ import Faculty from '../../src/models/Faculty.js';
 import Department from '../../src/models/Department.js';
 import EmailLog from '../../src/models/EmailLog.js';
 import EmailQuota from '../../src/models/EmailQuota.js';
+import EmailOutbox from '../../src/models/EmailOutbox.js';
+import EmailProviderState from '../../src/models/EmailProviderState.js';
 import cache from '../../src/config/cache.js';
 import { sendMail } from '../../src/services/emailService.js';
+import { processPendingEmailJobs } from '../../src/services/emailOutbox.js';
 import {
   setupTestEnvironment,
   teardownTestEnvironment,
@@ -22,11 +25,23 @@ const ENV_KEYS = [
   'BREVO_SENDER_NAME',
   'BREVO_API_KEY_2',
   'BREVO_SENDER_EMAIL_2',
+  'BREVO_SENDER_NAME_2',
+  'BREVO_API_KEY_3',
+  'BREVO_SENDER_EMAIL_3',
+  'BREVO_SENDER_NAME_3',
   'BREVO_DAILY_LIMIT',
   'SMTP_USER',
   'SMTP_PASS',
   'SMTP_HOST',
   'SMTP_PORT',
+  'SMTP_USER_2',
+  'SMTP_PASS_2',
+  'SMTP_HOST_2',
+  'SMTP_PORT_2',
+  'SMTP_USER_3',
+  'SMTP_PASS_3',
+  'SMTP_HOST_3',
+  'SMTP_PORT_3',
   'SMTP_DAILY_LIMIT',
 ];
 
@@ -395,6 +410,297 @@ describe('Email System Diagnostics & Delivery Hardening', () => {
       assert.equal(smtpLogs.status, 200);
       assert.equal(smtpLogs.body.data.length, 1);
       assert.equal(smtpLogs.body.data[0].accountLabel, 'SMTP Account 1');
+    });
+  });
+
+  describe('Dynamic Discovery, Placeholder Filtering & Deduplication', () => {
+    it('excludes placeholder templates, deduplicates identical keys/SMTP hosts, discovers sparse slots, and adjusts availability on failure', async () => {
+      // Valid Brevo slot 1 + duplicate Brevo slot 2 + valid sparse Brevo slot 3
+      process.env.BREVO_API_KEY = 'xkeysib-real-primary-key';
+      process.env.BREVO_SENDER_EMAIL = 'primary@nodues.edu';
+      process.env.BREVO_API_KEY_2 = 'xkeysib-real-primary-key'; // Duplicate key should be ignored
+      process.env.BREVO_SENDER_EMAIL_2 = 'dup@nodues.edu';
+      process.env.BREVO_API_KEY_3 = 'xkeysib-real-sparse-slot-3';
+      process.env.BREVO_SENDER_EMAIL_3 = 'sparse@nodues.edu';
+
+      // Placeholder slot 4 should be ignored
+      process.env.BREVO_API_KEY_4 = 'xkeysib-xxxxxxxxxxxx';
+      process.env.BREVO_SENDER_EMAIL_4 = 'secondary@example.com';
+
+      // Valid SMTP slot 1 + duplicate SMTP slot 2 + sparse valid SMTP slot 3
+      process.env.SMTP_HOST = 'smtp-relay.nodues.edu';
+      process.env.SMTP_PORT = '587';
+      process.env.SMTP_USER = 'relay@nodues.edu';
+      process.env.SMTP_PASS = 'real-pass-1';
+
+      process.env.SMTP_HOST_2 = 'smtp-relay.nodues.edu';
+      process.env.SMTP_PORT_2 = '587';
+      process.env.SMTP_USER_2 = 'relay@nodues.edu'; // Duplicate host:port:user should be skipped
+      process.env.SMTP_PASS_2 = 'real-pass-2';
+
+      process.env.SMTP_HOST_3 = 'smtp2.nodues.edu';
+      process.env.SMTP_PORT_3 = '587';
+      process.env.SMTP_USER_3 = 'backup-relay@nodues.edu';
+      process.env.SMTP_PASS_3 = 'real-pass-3';
+
+      process.env.BREVO_DAILY_LIMIT = '100';
+      process.env.SMTP_DAILY_LIMIT = '50';
+
+      try {
+        const res = await request(app)
+          .get('/api/auth/diag/status')
+          .set('Authorization', `Bearer ${adminToken}`);
+
+        assert.equal(res.status, 200);
+        const ids = res.body.data.accounts.map((a) => a.id);
+        assert.deepEqual(ids, ['brevo_1', 'brevo_3', 'smtp_1', 'smtp_3']);
+        assert.equal(res.body.data.summary.totalAccounts, 4);
+        assert.equal(res.body.data.summary.totalRemaining, 300);
+
+        // Simulate connectivity test where brevo_1 fails auth and brevo_3 succeeds
+        globalThis.fetch = async (_url, opts) => {
+          const key = opts?.headers?.['api-key'];
+          if (key === 'xkeysib-real-primary-key') {
+            return new Response(JSON.stringify({ message: 'API Key disabled', code: 'unauthorized' }), {
+              status: 401,
+              headers: { 'content-type': 'application/json' },
+            });
+          }
+          return new Response(JSON.stringify({ email: 'sparse@nodues.edu', plan: [{ type: 'free', credits: 100 }] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        };
+
+        await request(app)
+          .post('/api/auth/diag/test')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ accountId: 'brevo_1' });
+
+        await request(app)
+          .post('/api/auth/diag/test')
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ accountId: 'brevo_3' });
+
+        const afterDiag = await request(app)
+          .get('/api/auth/diag/status')
+          .set('Authorization', `Bearer ${adminToken}`);
+
+        assert.equal(afterDiag.status, 200);
+        assert.equal(afterDiag.body.data.summary.totalAccounts, 4);
+        assert.equal(afterDiag.body.data.summary.activeAccounts, 3); // brevo_1 excluded due to error
+        assert.equal(afterDiag.body.data.summary.connectedAccounts, 1);
+        assert.equal(afterDiag.body.data.summary.failedAccounts, 1);
+        assert.equal(afterDiag.body.data.summary.totalRemaining, 200); // 100 from brevo_3 + 50 + 50 from SMTP
+      } finally {
+        delete process.env.BREVO_API_KEY_4;
+        delete process.env.BREVO_SENDER_EMAIL_4;
+      }
+    });
+  });
+
+  describe('Circuit Breaker, Atomic Quota Reservation & Durable EmailOutbox', () => {
+    it('trips persistent OPEN circuit on 401 auth failure, bypasses broken provider on next send, and resets on diag test recovery', async () => {
+      process.env.BREVO_API_KEY = 'xkeysib-broken-key';
+      process.env.BREVO_SENDER_EMAIL = 'broken@nodues.edu';
+      process.env.BREVO_API_KEY_2 = 'xkeysib-healthy-key';
+      process.env.BREVO_SENDER_EMAIL_2 = 'healthy@nodues.edu';
+
+      const calledKeys = [];
+      let allowPrimary = false;
+      globalThis.fetch = async (_url, opts) => {
+        const key = opts?.headers?.['api-key'];
+        calledKeys.push(key);
+        if (key === 'xkeysib-broken-key' && !allowPrimary) {
+          return new Response(JSON.stringify({ message: 'API Key is not enabled', code: 'unauthorized' }), {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ messageId: '<ok@brevo>', email: 'healthy@nodues.edu', plan: [{ type: 'free', credits: 300 }] }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      };
+
+      // First send hits broken brevo_1 -> trips circuit OPEN -> falls back to brevo_2
+      const firstOk = await sendMail({
+        to: 'user1@mits.ac.in',
+        subject: 'First Send',
+        html: '<p>Hello 1</p>',
+        role: 'faculty',
+      });
+      assert.equal(firstOk, true);
+      assert.deepEqual(calledKeys, ['xkeysib-broken-key', 'xkeysib-healthy-key']);
+
+      const stateAfterFail = await EmailProviderState.findOne({ accountId: 'brevo_1' }).lean();
+      assert.equal(stateAfterFail.circuitState, 'OPEN');
+
+      // Second send must skip brevo_1 completely and go straight to brevo_2
+      calledKeys.length = 0;
+      const secondOk = await sendMail({
+        to: 'user2@mits.ac.in',
+        subject: 'Second Send',
+        html: '<p>Hello 2</p>',
+        role: 'faculty',
+      });
+      assert.equal(secondOk, true);
+      assert.deepEqual(calledKeys, ['xkeysib-healthy-key']);
+
+      // Recover brevo_1 and run targeted diag test -> circuit resets to CLOSED
+      allowPrimary = true;
+      const diagRes = await request(app)
+        .post('/api/auth/diag/test')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ accountId: 'brevo_1' });
+      assert.equal(diagRes.status, 200);
+      assert.equal(diagRes.body.data.results[0].status, 'connected');
+
+      const stateAfterRecovery = await EmailProviderState.findOne({ accountId: 'brevo_1' }).lean();
+      assert.equal(stateAfterRecovery.circuitState, 'CLOSED');
+      assert.equal(stateAfterRecovery.consecutiveFailures, 0);
+    });
+
+    it('enforces atomic daily quota under concurrent dispatches and refunds quota slots on send failure', async () => {
+      process.env.BREVO_API_KEY = 'xkeysib-quota-key';
+      process.env.BREVO_SENDER_EMAIL = 'quota@nodues.edu';
+      process.env.BREVO_DAILY_LIMIT = '3';
+
+      // First simulate a delivery failure -> reserved slot must be refunded
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ message: 'Transient 503' }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        });
+
+      const failedAttempt = await sendMail({
+        to: 'refund@mits.ac.in',
+        subject: 'Refund Check',
+        html: '<p>Refund</p>',
+      });
+      assert.equal(failedAttempt, false);
+
+      const todayKey = new Date().toISOString().split('T')[0];
+      const quotaAfterRefund = await EmailQuota.findOne({ date: todayKey }).lean();
+      assert.equal(quotaAfterRefund?.usage?.['-1'] || 0, 0);
+
+      // Now reset outbox & provider state, enable fetch, and fire 6 concurrent sends with cap = 3
+      await EmailOutbox.deleteMany({});
+      await EmailProviderState.deleteMany({});
+
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ messageId: '<burst@brevo>' }), {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        });
+
+      const outcomes = await Promise.all(
+        Array.from({ length: 6 }, (_, i) =>
+          sendMail({
+            to: `concurrent${i}@mits.ac.in`,
+            subject: `Burst ${i}`,
+            html: `<p>Msg ${i}</p>`,
+          })
+        )
+      );
+
+      const successCount = outcomes.filter(Boolean).length;
+      const failCount = outcomes.filter((x) => !x).length;
+      assert.equal(successCount, 3);
+      assert.equal(failCount, 3);
+
+      const quotaFinal = await EmailQuota.findOne({ date: todayKey }).lean();
+      assert.equal(quotaFinal.usage['-1'], 3);
+    });
+
+    it('queues transiently failed emails into EmailOutbox, retries with worker, moves exhausted to dead_letter, hides HTML from admin API, and supports retry controls', async () => {
+      process.env.BREVO_API_KEY = 'xkeysib-outbox-key';
+      process.env.BREVO_SENDER_EMAIL = 'outbox@nodues.edu';
+
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ message: 'Gateway timeout' }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        });
+
+      // Inline attempt fails -> queued as pending retry #1 with sensitive HTML stored internally only
+      const initialOk = await sendMail({
+        to: 'faculty.outbox@mits.ac.in',
+        subject: 'Faculty Temp Credentials',
+        html: '<p>Temporary Password: secret-temp-password</p>',
+        role: 'faculty',
+        mailType: 'credential',
+      });
+      assert.equal(initialOk, false);
+
+      let job = await EmailOutbox.findOne({ to: 'faculty.outbox@mits.ac.in' }).lean();
+      assert.ok(job);
+      assert.equal(job.status, 'pending');
+      assert.equal(job.attempts, 1);
+
+      // Fast-forward remaining attempts under failing provider until dead_letter (maxAttempts = 4)
+      for (let i = 0; i < 3; i++) {
+        await EmailOutbox.findByIdAndUpdate(job._id, { $set: { nextRunAt: new Date(Date.now() - 1000) } });
+        await processPendingEmailJobs({ limit: 5 });
+      }
+
+      job = await EmailOutbox.findById(job._id).lean();
+      assert.equal(job.status, 'dead_letter');
+      assert.equal(job.attempts, 4);
+
+      // Admin GET /diag/outbox must return job metadata WITHOUT sensitive HTML body
+      const listRes = await request(app)
+        .get('/api/auth/diag/outbox?status=dead_letter')
+        .set('Authorization', `Bearer ${adminToken}`);
+      assert.equal(listRes.status, 200);
+      assert.equal(listRes.body.data.counts.dead_letter, 1);
+      assert.equal(listRes.body.data.items.length, 1);
+      assert.equal(listRes.body.data.items[0].html, undefined);
+
+      // Recover provider and rescue dead-letter job via POST /diag/outbox/:id/retry
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ messageId: '<rescued@brevo>' }), {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        });
+
+      const retryRes = await request(app)
+        .post(`/api/auth/diag/outbox/${job._id}/retry`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      assert.equal(retryRes.status, 200);
+      assert.equal(retryRes.body.data.delivered, true);
+      assert.equal(retryRes.body.data.job.status, 'sent');
+      assert.equal(retryRes.body.data.job.html, undefined);
+
+      // Verify retry-all rescues multiple dead-letter jobs cleanly
+      await EmailOutbox.create([
+        {
+          to: 'bulk1@mits.ac.in',
+          subject: 'Bulk 1',
+          html: '<p>Bulk 1</p>',
+          role: 'faculty',
+          mailType: 'credential',
+          status: 'dead_letter',
+          attempts: 4,
+        },
+        {
+          to: 'bulk2@mits.ac.in',
+          subject: 'Bulk 2',
+          html: '<p>Bulk 2</p>',
+          role: 'faculty',
+          mailType: 'credential',
+          status: 'pending',
+          attempts: 2,
+          nextRunAt: new Date(Date.now() + 60_000),
+        },
+      ]);
+
+      const retryAllRes = await request(app)
+        .post('/api/auth/diag/outbox/retry-all')
+        .set('Authorization', `Bearer ${adminToken}`);
+      assert.equal(retryAllRes.status, 200);
+      assert.equal(retryAllRes.body.data.resetCount, 2);
+      assert.equal(retryAllRes.body.data.sent, 2);
     });
   });
 });

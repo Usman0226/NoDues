@@ -30,6 +30,7 @@ const Departments = () => {
   const [showModal, setShowModal] = useState(false);
   const [editingDept, setEditingDept] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
   const [facultyList, setFacultyList] = useState([]);
 
   const [formData, setFormData] = useState({
@@ -40,6 +41,7 @@ const Departments = () => {
   const { request: loadFaculty } = useApi(getFaculty);
 
   const openCreateModal = async () => {
+    setFormError('');
     setEditingDept(null);
     setFormData({ name: '', hodId: '' });
     setShowModal(true);
@@ -48,6 +50,7 @@ const Departments = () => {
 
   const openEditModal = (e, dept) => {
     e.preventDefault(); // Prevent navigating to /classes
+    setFormError('');
     setEditingDept(dept);
     setFormData({ name: dept.name, hodId: dept.hod?._id || '' });
     setShowModal(true);
@@ -59,7 +62,7 @@ const Departments = () => {
       const res = await loadFaculty({ limit: 1000 }); // get all faculty
       setFacultyList(res?.data || []);
     } catch (err) {
-      console.error(err);
+      toast.error(err?.message || 'Failed to load faculty list');
     }
   };
 
@@ -70,21 +73,31 @@ const Departments = () => {
     return { total, withHod, withoutHod: total - withHod, classes };
   }, [depts]);
 
-  const handleSubmit = async () => {
-    if (!formData.name) return toast.error('Department name is required');
+  const handleSubmit = async (e) => {
+    e?.preventDefault();
+    const trimmedName = formData.name.trim();
+    if (!trimmedName) {
+      const msg = 'Department name is required.';
+      setFormError(msg);
+      return toast.error(msg);
+    }
+    setFormError('');
     setSubmitting(true);
     try {
+      const payload = { ...formData, name: trimmedName };
       if (editingDept) {
-        await updateDepartment(editingDept._id, formData);
+        await updateDepartment(editingDept._id, payload);
         toast.success('Department updated successfully');
       } else {
-        await createDepartment(formData);
+        await createDepartment(payload);
         toast.success('Department created successfully');
       }
       setShowModal(false);
       fetchDepts();
     } catch (err) {
-      toast.error(err?.response?.data?.error?.message || err.message || 'Operation failed');
+      const msg = err?.message || 'Failed to save department';
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -204,16 +217,31 @@ const Departments = () => {
         </div>
       )}
 
-      <Modal isOpen={showModal} title={editingDept ? "Edit Department" : "New Department"} onClose={() => setShowModal(false)}>
-        <div className="space-y-6">
+      <Modal
+        isOpen={showModal}
+        title={editingDept ? "Edit Department" : "Create Department"}
+        onClose={() => {
+          setShowModal(false);
+          setFormError('');
+        }}
+        preventClose={submitting}
+      >
+        <form onSubmit={handleSubmit} noValidate className="space-y-6">
+          {formError && (
+            <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-start gap-2">
+              <AlertCircle size={15} className="shrink-0 mt-0.5 text-red-500" />
+              <span>{formError}</span>
+            </div>
+          )}
           <div>
-            <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Department Name</label>
+            <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Department Name <span className="text-red-500">*</span></label>
             <input 
               type="text" 
               value={formData.name}
               onChange={e => setFormData({...formData, name: e.target.value})}
               className="w-full h-11 px-4 rounded-xl border border-muted bg-offwhite/50 text-sm focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all font-bold uppercase" 
               placeholder="e.g. CSE" 
+              required
             />
           </div>
           <div>
@@ -229,13 +257,13 @@ const Departments = () => {
               placeholder="No HoD Assigned"
             />
           </div>
-          <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-            <Button variant="ghost" onClick={() => setShowModal(false)}>Cancel</Button>
-            <Button variant="primary" onClick={handleSubmit} loading={submitting}>
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+            <Button type="button" variant="ghost" onClick={() => { setShowModal(false); setFormError(''); }} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+            <Button type="submit" variant="primary" loading={submitting} className="w-full sm:w-auto">
               {editingDept ? "Save Changes" : "Create Department"}
             </Button>
           </div>
-        </div>
+        </form>
       </Modal>
     </PageWrapper>
   );

@@ -10,6 +10,7 @@ import { getBatch, closeBatch } from '../../api/batch';
 import { getBatchSSEUrl } from '../../api/sse';
 import { STATUSES } from '../../utils/constants';
 import Modal from '../../components/ui/Modal';
+import ConfirmModal from '../../components/ui/ConfirmModal';
 import { ArrowLeft, X, ChevronRight, Info, AlertTriangle, RefreshCw, Check, Clock, Shield } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { toast } from 'react-hot-toast';
@@ -33,6 +34,8 @@ const BatchView = () => {
 
   const [filter, setFilter] = useState('all');
   const [popover, setPopover] = useState(null);
+  const [showCloseConfirm, setShowCloseConfirm] = useState(false);
+  const [closingBatch, setClosingBatch] = useState(false);
 
   const { data: batch, loading, error, request: fetchBatch } = useApi(() => getBatch(batchId), { 
     immediate: true,
@@ -47,13 +50,16 @@ const BatchView = () => {
   });
 
   const handleCloseBatch = async () => {
-    if (!window.confirm('Are you sure you want to CLOSE this academic cycle? This will lock all student records.')) return;
+    setClosingBatch(true);
     try {
       await closeBatch(batchId);
       toast.success('Batch cycle closed successfully');
+      setShowCloseConfirm(false);
       fetchBatch();
-    } catch {
-      // toast handled
+    } catch (err) {
+      toast.error(err?.message || 'Failed to close batch cycle');
+    } finally {
+      setClosingBatch(false);
     }
   };
 
@@ -76,6 +82,7 @@ const BatchView = () => {
     if (filter === 'has_dues') list = list.filter((r) => r.status === STATUSES.HAS_DUES);
     if (filter === 'pending') list = list.filter((r) => r.status === STATUSES.PENDING);
     if (filter === 'cleared') list = list.filter((r) => r.status === STATUSES.CLEARED);
+    if (filter === 'hod_override') list = list.filter((r) => r.status === STATUSES.HOD_OVERRIDE);
     return list;
   }, [batch, filter]);
 
@@ -94,7 +101,17 @@ const BatchView = () => {
            <div className="h-24 w-full bg-muted/5 rounded-xl mb-10"></div>
            <div className="h-96 w-full bg-muted/5 rounded-xl border border-muted"></div>
         </div>
-      </PageWrapper>
+        <ConfirmModal
+        isOpen={showCloseConfirm}
+        onClose={() => setShowCloseConfirm(false)}
+        onConfirm={handleCloseBatch}
+        title="Close Academic Clearance Cycle"
+        description="Are you sure you want to CLOSE this academic cycle? This will finalize and lock all student clearance records."
+        confirmText="Close Cycle"
+        isDestructive={true}
+        loading={closingBatch}
+      />
+    </PageWrapper>
     );
   }
 
@@ -116,7 +133,17 @@ const BatchView = () => {
              <RefreshCw size={14} className="mr-2" /> Retry Fetch
           </Button>
         </div>
-      </PageWrapper>
+        <ConfirmModal
+        isOpen={showCloseConfirm}
+        onClose={() => setShowCloseConfirm(false)}
+        onConfirm={handleCloseBatch}
+        title="Close Academic Clearance Cycle"
+        description="Are you sure you want to CLOSE this academic cycle? This will finalize and lock all student clearance records."
+        confirmText="Close Cycle"
+        isDestructive={true}
+        loading={closingBatch}
+      />
+    </PageWrapper>
     );
   }
 
@@ -134,11 +161,11 @@ const BatchView = () => {
       {/* Control Bar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-10 mb-6 bg-white p-4 rounded-xl border border-muted shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
-          {['all', 'has_dues', 'pending', 'cleared'].map((f) => (
+          {['all', 'has_dues', 'pending', 'cleared', 'hod_override'].map((f) => (
             <button key={f} onClick={() => setFilter(f)}
               className={`h-9 px-4 inline-flex items-center justify-center rounded-full text-[10px] font-black uppercase tracking-widest transition-all
                 ${filter === f ? 'bg-navy text-white shadow-md' : 'text-muted-foreground hover:bg-offwhite'}`}>
-              {f.replace('_', ' ')}
+              {f === 'hod_override' ? 'hod cleared' : f.replace('_', ' ')}
             </button>
           ))}
         </div>
@@ -147,7 +174,7 @@ const BatchView = () => {
             Batch Status: {batch.batch?.status?.toUpperCase()}
           </Badge>
           {batch.batch?.status === 'active' && (
-            <Button variant="danger" size="sm" onClick={handleCloseBatch}><X size={14} /> Close Cycle</Button>
+            <Button variant="danger" size="sm" onClick={() => setShowCloseConfirm(true)}><X size={14} /> Close Cycle</Button>
           )}
         </div>
       </div>
@@ -230,7 +257,7 @@ const BatchView = () => {
         size="sm"
       >
         {popover && (
-          <>
+          <div className="space-y-4">
             <div className="flex items-center gap-3">
               <div className="h-10 w-10 bg-offwhite rounded-xl flex items-center justify-center shrink-0">
                 <Info size={20} className="text-navy" />
@@ -267,9 +294,19 @@ const BatchView = () => {
             <Button variant="secondary" className="w-full" onClick={() => setPopover(null)}>
               Close
             </Button>
-          </>
+          </div>
         )}
       </Modal>
+      <ConfirmModal
+        isOpen={showCloseConfirm}
+        onClose={() => setShowCloseConfirm(false)}
+        onConfirm={handleCloseBatch}
+        title="Close Academic Clearance Cycle"
+        description="Are you sure you want to CLOSE this academic cycle? This will finalize and lock all student clearance records."
+        confirmText="Close Cycle"
+        isDestructive={true}
+        loading={closingBatch}
+      />
     </PageWrapper>
   );
 };

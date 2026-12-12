@@ -332,7 +332,6 @@ const Step1ClassSubjects = ({
         if (seq !== previewSeqRef.current) return;
         const msg =
           err?.message ||
-          err?.response?.data?.error?.message ||
           'Could not extract subjects from this PDF page. Ensure the document is a text-based institutional timetable or configure manually.';
         setParseError(msg);
         toast.error('Failed to parse timetable PDF');
@@ -438,7 +437,6 @@ const Step1ClassSubjects = ({
     } catch (err) {
       const msg =
         err?.message ||
-        err?.response?.data?.error?.message ||
         'Could not inspect PDF structure. Scanned image PDFs without extractable text cannot be parsed automatically — try another PDF or switch to Manual Setup.';
       setParseError(msg);
       toast.error('Failed to read timetable PDF');
@@ -1871,7 +1869,7 @@ const Step1ClassSubjects = ({
               <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200/60 text-xs text-indigo-900 space-y-2">
                 <p className="font-bold flex items-center gap-1.5 text-sm text-indigo-950">
                   <Sparkles size={16} className="text-indigo-600" />
-                  <span>Automatic Institutional Timetable Ingestion</span>
+                  <span>Import All Sections from Timetable PDF</span>
                 </p>
                 <p>
                   This PDF contains <strong>{inspection?.pageCount} section pages</strong> across{' '}
@@ -1884,8 +1882,8 @@ const Step1ClassSubjects = ({
                 </ul>
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-zinc-100">
-                <Button variant="ghost" size="sm" onClick={() => setBatchModalOpen(false)} disabled={isBatchImporting}>
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t border-zinc-100">
+                <Button variant="ghost" size="sm" onClick={() => setBatchModalOpen(false)} disabled={isBatchImporting} className="w-full sm:w-auto">
                   Cancel
                 </Button>
                 <Button
@@ -1894,6 +1892,7 @@ const Step1ClassSubjects = ({
                   onClick={handleBatchImport}
                   loading={isBatchImporting}
                   disabled={isBatchImporting}
+                  className="w-full sm:w-auto"
                 >
                   <Sparkles size={14} />
                   <span>Start Batch Provisioning</span>

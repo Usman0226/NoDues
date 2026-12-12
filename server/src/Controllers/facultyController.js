@@ -15,6 +15,7 @@ import { sendCredentialEmail } from '../services/emailService.js';
 import { startSafeTransaction, commitSafeTransaction, abortSafeTransaction, getSessionOptions } from '../utils/safeTransaction.js';
 import { invalidateEntityCache } from '../utils/cacheHooks.js';
 import { escapeRegExp } from '../utils/validation.js';
+import { enqueueAndRunSync } from '../services/syncOutbox.js';
 
 const generateTempPassword = () => crypto.randomBytes(4).toString('hex');
 
@@ -296,20 +297,31 @@ export const updateFaculty = async (req, res, next) => {
     await commitSafeTransaction(session);
 
     if (name !== undefined) {
-      // 1. Update Class subject assignments
-      // 2. Update Student elective subjects
-      Promise.all([
-        Class.updateMany(
-          { 'subjectAssignments.facultyId': id },
-          { $set: { 'subjectAssignments.$[elem].facultyName': name } },
-          { arrayFilters: [{ 'elem.facultyId': id }] }
-        ),
-        Student.updateMany(
-          { 'electiveSubjects.facultyId': id },
-          { $set: { 'electiveSubjects.$[elem].facultyName': name } },
-          { arrayFilters: [{ 'elem.facultyId': id }] }
-        )
-      ]).catch(err => logger.error('faculty_name_propagation_failed', { facultyId: id, error: err.message }));
+      // 1. Update Class subject assignments & Student elective subjects
+      try {
+        await Promise.all([
+          Class.updateMany(
+            { 'subjectAssignments.facultyId': id },
+            { $set: { 'subjectAssignments.$[elem].facultyName': name } },
+            { arrayFilters: [{ 'elem.facultyId': id }] }
+          ),
+          Student.updateMany(
+            { 'electiveSubjects.facultyId': id },
+            { $set: { 'electiveSubjects.$[elem].facultyName': name } },
+            { arrayFilters: [{ 'elem.facultyId': id }] }
+          )
+        ]);
+      } catch (propErr) {
+        logger.error('faculty_name_propagation_failed', { facultyId: id, error: propErr.message });
+      }
+
+      // 2. Sync active batch snapshots & approvals cleanly via outbox
+      await enqueueAndRunSync({
+        scope: 'faculty',
+        targetId: id,
+        reason: 'FACULTY_RENAME',
+        payload: { name },
+      });
     }
 
     // Invalidate caches using the centralized hook

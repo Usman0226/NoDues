@@ -9,7 +9,9 @@ import {
   addStudentToBatch,
   removeFacultyFromBatch,
   bulkCloseBatches,
-  getInitiationPreview
+  getInitiationPreview,
+  syncActiveBatches,
+  getSyncStatus
 } from '../Controllers/batchController.js';
 import { protect } from '../middlewares/auth.js';
 import { RoleGuard, DepartmentGuard } from '../middlewares/RoleGuard.js';
@@ -26,6 +28,8 @@ router.post('/initiate', validate(Schemas.Batch.Initiate), initiateBatch);
 router.get('/initiate-preview', getInitiationPreview);
 router.post('/initiate-department', validate(Schemas.Batch.InitiateDept), initiateDepartmentWide);
 router.post('/bulk-close', validate(Schemas.Batch.BulkClose), bulkCloseBatches);
+router.post('/sync', syncActiveBatches);
+router.get('/sync/status', RoleGuard(['admin']), getSyncStatus);
 
 router.route('/:batchId').get(getBatchStatus);
 router.patch('/:batchId/close', closeBatch);

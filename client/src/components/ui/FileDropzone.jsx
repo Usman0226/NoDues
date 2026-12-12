@@ -9,6 +9,8 @@ const FileDropzone = ({
   label = 'Upload File',
   title,
   subtitle,
+  loadingTitle = 'Reading your file...',
+  loadingSubtitle = 'Checking rows and columns',
   loading = false,
   isProcessing = false,
   file: controlledFile,
@@ -75,19 +77,19 @@ const FileDropzone = ({
       <input ref={inputRef} type="file" accept={accept} onChange={handleChange} className="hidden" />
       {isLoading ? (
         <div className="flex flex-col items-center animate-in fade-in duration-300">
-          <Loader2 size={32} className="text-indigo-600 animate-spin mb-3" />
-          <p className="text-sm font-bold text-navy mb-1">Analyzing Document Structure...</p>
-          <p className="text-xs text-zinc-500 font-medium">Extracting section pages, semester & course schedule</p>
+          <Loader2 size={28} className="text-indigo-600 animate-spin mb-2.5" />
+          <p className="text-sm font-bold text-navy mb-0.5">{loadingTitle}</p>
+          <p className="text-xs text-zinc-500 font-medium">{loadingSubtitle}</p>
         </div>
       ) : !file ? (
         <>
           {React.createElement(icon, {
-            size: 32,
-            className: `mx-auto mb-3 ${dragActive ? 'text-indigo-600' : 'text-zinc-400'}`,
+            size: 28,
+            className: `mx-auto mb-2.5 ${dragActive ? 'text-indigo-600' : 'text-zinc-400'}`,
           })}
           <p className="text-sm font-bold text-navy mb-1">{mainLabel}</p>
-          <p className="text-xs text-zinc-500">
-            {subtitle || `Drag & drop or click to browse · ${accept}`}
+          <p className="text-xs text-zinc-500 max-w-xs mx-auto leading-relaxed">
+            {subtitle || `Drag & drop or click to choose a file (${accept})`}
           </p>
         </>
       ) : (

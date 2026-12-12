@@ -296,7 +296,7 @@ const FacultyHistory = () => {
       headerActions={
         <div className="flex items-center gap-2">
           <Button 
-            variant="outline" 
+            variant="secondary" 
             size="sm" 
             onClick={handleExportCSV}
             className="flex items-center gap-1.5 text-xs font-bold text-navy"
@@ -469,25 +469,25 @@ const FacultyHistory = () => {
                 </div>
                 
                 <div className="p-4 rounded-xl bg-white border border-zinc-100 shadow-xs space-y-2 text-xs">
-                  <div className="flex justify-between py-1 border-b border-zinc-100">
-                    <span className="text-zinc-400">Action:</span>
-                    <span className="font-bold uppercase text-navy">{reviewModal.action}</span>
+                  <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-4 py-1 border-b border-zinc-100">
+                    <span className="text-zinc-400 shrink-0">Action:</span>
+                    <span className="font-bold uppercase text-navy sm:text-right">{reviewModal.action}</span>
                   </div>
                   {reviewModal.dueType && (
-                    <div className="flex justify-between py-1 border-b border-zinc-100">
-                      <span className="text-zinc-400">Deficiency Category:</span>
-                      <span className="font-bold text-red-600 uppercase">{reviewModal.dueType}</span>
+                    <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-4 py-1 border-b border-zinc-100">
+                      <span className="text-zinc-400 shrink-0">Deficiency Category:</span>
+                      <span className="font-bold text-red-600 uppercase sm:text-right">{reviewModal.dueType}</span>
                     </div>
                   )}
                   {reviewModal.remarks && (
-                    <div className="flex justify-between py-1 border-b border-zinc-100">
-                      <span className="text-zinc-400">Remarks:</span>
-                      <span className="font-medium text-zinc-800">{reviewModal.remarks}</span>
+                    <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-4 py-1 border-b border-zinc-100">
+                      <span className="text-zinc-400 shrink-0">Remarks:</span>
+                      <span className="font-medium text-zinc-800 sm:text-right break-words">{reviewModal.remarks}</span>
                     </div>
                   )}
-                  <div className="flex justify-between py-1">
-                    <span className="text-zinc-400">Actioned Date:</span>
-                    <span className="font-medium text-zinc-800">
+                  <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-4 py-1">
+                    <span className="text-zinc-400 shrink-0">Actioned Date:</span>
+                    <span className="font-medium text-zinc-800 sm:text-right">
                       {reviewModal.actionedAt ? new Date(reviewModal.actionedAt).toLocaleString('en-IN') : '—'}
                     </span>
                   </div>

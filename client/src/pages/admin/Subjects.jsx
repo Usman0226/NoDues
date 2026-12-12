@@ -29,6 +29,7 @@ const Subjects = () => {
   const isHod = user?.role === 'hod' || user?.role === 'ao';
   const canManage = isAdmin || isHod;
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
 
   const [showImport, setShowImport] = useState(false);
   const [page, setPage] = useState(1);
@@ -68,25 +69,34 @@ const Subjects = () => {
     fetchSubjects(params);
   }, [fetchSubjects, page, limit, debouncedSearch, semesterFilter, includeInactive]);
 
-  const handleCreate = async () => {
-    if (!formData.code || !formData.name) {
-      return toast.error('Required fields missing');
+  const handleCreate = async (e) => {
+    e?.preventDefault();
+    const code = formData.code.trim();
+    const name = formData.name.trim();
+    if (!code || !name) {
+      const msg = 'Subject Code and Subject Title are required.';
+      setFormError(msg);
+      return toast.error(msg);
     }
+    setFormError('');
     setSubmitting(true);
     try {
-      await createSubject(formData);
-      toast.success('Subject registered with catalog');
+      await createSubject({ ...formData, code, name });
+      toast.success('Subject added successfully');
       setShowCreate(false);
       fetchSubjects({ includeInactive });
       setFormData({ code: '', name: '', semester: 1, isElective: false });
     } catch (err) {
-      toast.error(err?.message || 'Failed to create subject');
+      const msg = err?.message || 'Failed to create subject';
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleEditClick = (subject) => {
+    setFormError('');
     setSelectedSubject(subject);
     setFormData({
       code: subject.code,
@@ -97,18 +107,26 @@ const Subjects = () => {
     setShowEdit(true);
   };
 
-  const handleEditSubmit = async () => {
-    if (!formData.code || !formData.name) {
-      return toast.error('Required fields missing');
+  const handleEditSubmit = async (e) => {
+    e?.preventDefault();
+    const code = formData.code.trim();
+    const name = formData.name.trim();
+    if (!code || !name) {
+      const msg = 'Subject Code and Subject Title are required.';
+      setFormError(msg);
+      return toast.error(msg);
     }
+    setFormError('');
     setSubmitting(true);
     try {
-      await updateSubject(selectedSubject._id, formData);
+      await updateSubject(selectedSubject._id, { ...formData, code, name });
       toast.success('Subject updated successfully');
       setShowEdit(false);
       fetchSubjects({ includeInactive });
     } catch (err) {
-      toast.error(err?.message || 'Failed to update subject');
+      const msg = err?.message || 'Failed to update subject';
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -327,17 +345,32 @@ const Subjects = () => {
       )}
 
       {showCreate && (
-        <Modal isOpen={showCreate} title="Register New Component" onClose={() => setShowCreate(false)}>
-          <div className="space-y-6">
-            <div className="grid grid-cols-2 gap-5">
+        <Modal
+          isOpen={showCreate}
+          title="Add Subject"
+          onClose={() => {
+            setShowCreate(false);
+            setFormError('');
+          }}
+          preventClose={submitting}
+        >
+          <form onSubmit={handleCreate} noValidate className="space-y-6">
+            {formError && (
+              <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-start gap-2">
+                <AlertCircle size={15} className="shrink-0 mt-0.5 text-red-500" />
+                <span>{formError}</span>
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
               <div>
-                <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Internal Code</label>
+                <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Subject Code <span className="text-red-500">*</span></label>
                 <input 
                   type="text" 
                   value={formData.code}
                   onChange={e => setFormData({...formData, code: e.target.value.toUpperCase()})}
                   className="w-full h-11 px-4 rounded-xl border border-muted bg-offwhite/50 text-sm focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all font-mono" 
-                  placeholder="CODE-XYZ" 
+                  placeholder="e.g. 20CSE101" 
+                  required
                 />
               </div>
               <div>
@@ -355,19 +388,20 @@ const Subjects = () => {
             </div>
 
             <div>
-              <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Subject Title</label>
+              <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Subject Title <span className="text-red-500">*</span></label>
               <input 
                 type="text" 
                 value={formData.name}
                 onChange={e => setFormData({...formData, name: e.target.value})}
                 className="w-full h-11 px-4 rounded-xl border border-muted bg-offwhite/50 text-sm focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all font-bold" 
-                placeholder="Full Component Name" 
+                placeholder="e.g. Data Structures" 
+                required
               />
             </div>
 
             <div>
-              <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-3">Classification</label>
-              <div className="flex gap-6">
+              <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-3">Subject Type</label>
+              <div className="flex flex-wrap gap-6">
                 <label className="flex items-center gap-3 cursor-pointer group">
                   <input 
                     type="radio" 
@@ -384,31 +418,46 @@ const Subjects = () => {
                     onChange={() => setFormData({...formData, isElective: true})}
                     className="w-4 h-4 text-amber-600 focus:ring-amber-100 border-muted"
                   />
-                  <span className="text-xs font-bold text-navy/70 group-hover:text-navy transition-colors">Elective Stream</span>
+                  <span className="text-xs font-bold text-navy/70 group-hover:text-navy transition-colors">Elective</span>
                 </label>
               </div>
             </div>
 
-            <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => setShowCreate(false)}>Abort</Button>
-              <Button variant="primary" onClick={handleCreate} loading={submitting}>Finalize Registration</Button>
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button type="button" variant="ghost" onClick={() => { setShowCreate(false); setFormError(''); }} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+              <Button type="submit" variant="primary" loading={submitting} className="w-full sm:w-auto">Create Subject</Button>
             </div>
-          </div>
+          </form>
         </Modal>
       )}
 
       {showEdit && (
-        <Modal isOpen={showEdit} title="Edit Component Details" onClose={() => setShowEdit(false)}>
-          <div className="space-y-6">
-            <div className="grid grid-cols-2 gap-5">
+        <Modal
+          isOpen={showEdit}
+          title="Edit Subject"
+          onClose={() => {
+            setShowEdit(false);
+            setFormError('');
+          }}
+          preventClose={submitting}
+        >
+          <form onSubmit={handleEditSubmit} noValidate className="space-y-6">
+            {formError && (
+              <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-start gap-2">
+                <AlertCircle size={15} className="shrink-0 mt-0.5 text-red-500" />
+                <span>{formError}</span>
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
               <div>
-                <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Internal Code</label>
+                <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Subject Code <span className="text-red-500">*</span></label>
                 <input 
                   type="text" 
                   value={formData.code}
                   onChange={e => setFormData({...formData, code: e.target.value.toUpperCase()})}
                   className="w-full h-11 px-4 rounded-xl border border-muted bg-offwhite/50 text-sm focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all font-mono" 
-                  placeholder="CODE-XYZ" 
+                  placeholder="e.g. 20CSE101" 
+                  required
                 />
               </div>
               <div>
@@ -426,19 +475,20 @@ const Subjects = () => {
             </div>
 
             <div>
-              <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Subject Title</label>
+              <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Subject Title <span className="text-red-500">*</span></label>
               <input 
                 type="text" 
                 value={formData.name}
                 onChange={e => setFormData({...formData, name: e.target.value})}
                 className="w-full h-11 px-4 rounded-xl border border-muted bg-offwhite/50 text-sm focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all font-bold" 
-                placeholder="Full Component Name" 
+                placeholder="e.g. Data Structures" 
+                required
               />
             </div>
 
             <div>
-              <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-3">Classification</label>
-              <div className="flex gap-6">
+              <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-3">Subject Type</label>
+              <div className="flex flex-wrap gap-6">
                 <label className="flex items-center gap-3 cursor-pointer group">
                   <input 
                     type="radio" 
@@ -455,16 +505,16 @@ const Subjects = () => {
                     onChange={() => setFormData({...formData, isElective: true})}
                     className="w-4 h-4 text-amber-600 focus:ring-amber-100 border-muted"
                   />
-                  <span className="text-xs font-bold text-navy/70 group-hover:text-navy transition-colors">Elective Stream</span>
+                  <span className="text-xs font-bold text-navy/70 group-hover:text-navy transition-colors">Elective</span>
                 </label>
               </div>
             </div>
 
-            <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => setShowEdit(false)}>Cancel</Button>
-              <Button variant="primary" onClick={handleEditSubmit} loading={submitting}>Update Subject</Button>
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button type="button" variant="ghost" onClick={() => { setShowEdit(false); setFormError(''); }} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+              <Button type="submit" variant="primary" loading={submitting} className="w-full sm:w-auto">Save Changes</Button>
             </div>
-          </div>
+          </form>
         </Modal>
       )}
 
@@ -513,10 +563,9 @@ const Subjects = () => {
         loading={submitting}
       />
 
-      <Modal isOpen={showImport} onClose={() => setShowImport(false)} title="Bulk Subject Import" size="4xl" bodyClassName="overflow-hidden flex flex-col p-4 sm:p-5">
+      <Modal isOpen={showImport} onClose={() => setShowImport(false)} title="Import Subjects" size="2xl" bodyClassName="overflow-y-auto overflow-x-hidden lg:overflow-hidden flex flex-col p-3.5 sm:p-5">
          <ImportStepper 
             type="subjects" 
-            contextLabel="Academic Component Catalog Sync" 
             onComplete={() => {
               setShowImport(false);
               fetchSubjects();

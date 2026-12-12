@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import Modal from '../ui/Modal';
 import Button from '../ui/Button';
 import Badge from '../ui/Badge';
@@ -16,6 +16,7 @@ import {
   Users,
   CheckCircle2,
   Info,
+  RefreshCw,
 } from 'lucide-react';
 
 export default function PromoteStudentsModal({
@@ -37,18 +38,13 @@ export default function PromoteStudentsModal({
   const [searchQuery, setSearchQuery] = useState('');
   const [error, setError] = useState(null);
 
-  // Fetch candidate classes and students on modal open
-  useEffect(() => {
-    if (!isOpen || !classId) return;
-
-    let isMounted = true;
+  const fetchCandidates = useCallback(() => {
+    if (!classId) return;
     setLoading(true);
     setError(null);
 
     getPromotionCandidates(classId)
       .then((res) => {
-        if (!isMounted) return;
-        // Handle axiosInstance response unwrap: res could be { success, data: { sourceClass, ... } } or already unwrapped
         const payload = res?.data || res;
         const data = payload?.sourceClass ? payload : (payload?.data || payload);
         if (data && data.sourceClass) {
@@ -56,14 +52,12 @@ export default function PromoteStudentsModal({
           setTargetClasses(data.targetClasses || []);
           setStudents(data.students || []);
 
-          // Pre-select recommended target class if available
           if (data.recommendedTargetClassId) {
             setSelectedTargetClassId(data.recommendedTargetClassId);
           } else if (data.targetClasses?.length > 0) {
             setSelectedTargetClassId(data.targetClasses[0]._id);
           }
 
-          // Initial selection: if preselectedStudentIds provided, select those; otherwise all active students
           if (preselectedStudentIds && preselectedStudentIds.length > 0) {
             setSelectedStudentIds(new Set(preselectedStudentIds));
           } else {
@@ -75,18 +69,19 @@ export default function PromoteStudentsModal({
         }
       })
       .catch((err) => {
-        if (!isMounted) return;
-        const msg = err?.message || err?.response?.data?.message || 'Failed to load promotion data';
+        const msg = err?.message || 'Failed to load promotion data';
         setError(msg);
       })
       .finally(() => {
-        if (isMounted) setLoading(false);
+        setLoading(false);
       });
+  }, [classId, preselectedStudentIds]);
 
-    return () => {
-      isMounted = false;
-    };
-  }, [isOpen, classId, preselectedStudentIds]);
+  // Fetch candidate classes and students on modal open
+  useEffect(() => {
+    if (!isOpen || !classId) return;
+    fetchCandidates();
+  }, [isOpen, classId, fetchCandidates]);
 
   // Target class details
   const targetClass = useMemo(() => {
@@ -160,7 +155,7 @@ export default function PromoteStudentsModal({
       if (onSuccess) onSuccess();
       onClose();
     } catch (err) {
-      const msg = err?.message || err?.response?.data?.message || 'Promotion failed';
+      const msg = err?.message || 'Promotion failed';
       setError(msg);
       toast.error(msg);
     } finally {
@@ -183,13 +178,18 @@ export default function PromoteStudentsModal({
             <p className="text-xs text-muted-foreground font-mono">Loading class records & candidate destinations...</p>
           </div>
         ) : error && !sourceClass ? (
-          <div className="p-4 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive space-y-2">
+          <div className="p-4 rounded-xl bg-destructive/10 border border-destructive/20 text-destructive space-y-3">
             <div className="flex items-center gap-2 font-bold">
               <AlertTriangle className="w-5 h-5" />
               <span>Failed to load promotion data</span>
             </div>
             <p className="text-xs">{error}</p>
-            <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button variant="secondary" size="sm" onClick={fetchCandidates}>
+                <RefreshCw size={13} className="mr-1.5" /> Retry
+              </Button>
+              <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
+            </div>
           </div>
         ) : (
           <>
@@ -212,7 +212,7 @@ export default function PromoteStudentsModal({
               <div className="p-4 rounded-2xl bg-muted/20 border border-muted/30 space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] uppercase tracking-widest font-black text-muted-foreground">Source Class</span>
-                  <Badge variant="outline" className="text-[10px]">Sem {sourceClass?.semester}</Badge>
+                  <Badge status="in-review" className="text-[10px]">Sem {sourceClass?.semester}</Badge>
                 </div>
                 <h4 className="text-base font-bold text-foreground">{sourceClass?.name}</h4>
                 <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -227,7 +227,7 @@ export default function PromoteStudentsModal({
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] uppercase tracking-widest font-black text-primary">Destination Class</span>
                   {targetClass && (
-                    <Badge variant="primary" className="text-[10px]">Sem {targetClass.semester}</Badge>
+                    <Badge status="cleared" className="text-[10px]">Sem {targetClass.semester}</Badge>
                   )}
                 </div>
 

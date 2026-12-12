@@ -75,18 +75,32 @@ const getApprovalLabel = (item) => {
 const DueModalContent = ({ item, onClose, onSubmit, loading }) => {
   const [dueType, setDueType] = useState('');
   const [remarks, setRemarks] = useState('');
+  const [submitError, setSubmitError] = useState('');
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (!dueType) {
-      toast.error('Please select a deficiency category');
+      const msg = 'Please select a deficiency category.';
+      setSubmitError(msg);
+      toast.error(msg);
       return;
     }
-    onSubmit({ dueType, remarks });
+    if (!remarks.trim()) {
+      const msg = 'Please enter specific remarks explaining the deficiency.';
+      setSubmitError(msg);
+      toast.error(msg);
+      return;
+    }
+    setSubmitError('');
+    try {
+      await onSubmit({ dueType, remarks: remarks.trim() });
+    } catch (err) {
+      setSubmitError(err?.message || 'Failed to flag deficiency. Please try again.');
+    }
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6">
+    <form onSubmit={handleSubmit} noValidate className="space-y-6">
       <div>
         <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground/60 mb-2">Student</p>
         <div className="p-4 rounded-xl bg-zinc-50 border border-zinc-100">
@@ -95,9 +109,15 @@ const DueModalContent = ({ item, onClose, onSubmit, loading }) => {
         </div>
       </div>
 
+      {submitError && (
+        <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+          {submitError}
+        </div>
+      )}
+
       <div className="space-y-4">
         <div>
-          <label className="text-[10px] font-black uppercase tracking-widest text-zinc-900 mb-2 block">Due Category</label>
+          <label className="text-[10px] font-black uppercase tracking-widest text-zinc-900 mb-2 block">Due Category <span className="text-red-500">*</span></label>
           <SearchableSelect 
             options={DUE_TYPES.map(type => ({
               value: type.value,
@@ -105,16 +125,16 @@ const DueModalContent = ({ item, onClose, onSubmit, loading }) => {
               subLabel: 'Category'
             }))}
             value={dueType}
-            onChange={setDueType}
+            onChange={(val) => { setDueType(val); if (submitError) setSubmitError(''); }}
             placeholder="Select Category"
           />
         </div>
 
         <div>
-          <label className="text-[10px] font-black uppercase tracking-widest text-zinc-900 mb-2 block">Specific Remarks</label>
+          <label className="text-[10px] font-black uppercase tracking-widest text-zinc-900 mb-2 block">Specific Remarks <span className="text-red-500">*</span></label>
           <textarea 
             value={remarks}
-            onChange={(e) => setRemarks(e.target.value)}
+            onChange={(e) => { setRemarks(e.target.value); if (submitError) setSubmitError(''); }}
             required
             rows={4}
             placeholder="Explain why the clearance is blocked (e.g., 'Internal exams fee pending', 'Lab equipment damaged')"
@@ -123,9 +143,11 @@ const DueModalContent = ({ item, onClose, onSubmit, loading }) => {
         </div>
       </div>
 
-      <div className="flex items-center gap-3 pt-4">
-        <Button type="button" variant="ghost" className="flex-1" onClick={onClose}>Cancel</Button>
-        <Button type="submit" variant="danger" className="flex-1" loading={loading}>Confirm Flag</Button>
+      <div className="flex flex-col-reverse sm:flex-row items-center gap-2.5 sm:gap-3 pt-4">
+        <Button type="button" variant="ghost" className="w-full sm:flex-1" onClick={onClose} disabled={loading}>Cancel</Button>
+        <Button type="submit" variant="danger" className="w-full sm:flex-1" loading={loading}>
+          {submitError ? 'Retry Flag' : 'Confirm Flag'}
+        </Button>
       </div>
     </form>
   );
@@ -359,7 +381,7 @@ const Pending = () => {
       });
       toast.success('Action reversed. Record is back in Pending.', { id: `undo-${id}` });
     } catch (err) {
-      toast.error(err?.response?.data?.error?.message || 'Failed to reverse action');
+      toast.error(err?.message || 'Failed to reverse action');
     } finally {
       setActionLoading(null);
     }
@@ -419,7 +441,7 @@ const Pending = () => {
       });
       setSelection([]);
     } catch (err) {
-      toast.error(err?.response?.data?.error?.message || 'Bulk approval failed');
+      toast.error(err?.message || 'Bulk approval failed');
     } finally {
       setActionLoading(null);
     }
@@ -464,7 +486,8 @@ const Pending = () => {
         toast.success(data.action === 'pending' ? 'Record reset to pending' : 'Record updated');
       }
     } catch (err) {
-      toast.error(err?.response?.data?.error?.message || 'Action failed');
+      toast.error(err?.message || 'Action failed');
+      throw err;
     } finally {
       setActionLoading(null);
     }
@@ -782,7 +805,7 @@ const Pending = () => {
           </div>
         </motion.div>
 
-        <motion.div variants={item}>
+        <div>
           {isBatchClosed && (
             <div className="rounded-2xl border border-amber-200/80 bg-gradient-to-r from-amber-50/90 to-amber-100/40 p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm mb-6">
               <div className="flex items-center gap-3.5">
@@ -880,13 +903,14 @@ const Pending = () => {
             </div>
           )}
 
-        </motion.div>
+        </div>
       </motion.div>
       <Modal
         isOpen={!!dueModal}
         onClose={() => setDueModal(null)}
         title="Flag Clearance Deficiency"
         size="sm"
+        preventClose={Boolean(dueModal && actionLoading === dueModal._id)}
       >
         {dueModal && (
           <DueModalContent 
@@ -908,6 +932,7 @@ const Pending = () => {
         onClose={() => setReviewModal(null)}
         title="Review Clearance Submission"
         size="md"
+        preventClose={Boolean(reviewModal && actionLoading === reviewModal._id)}
       >
         {reviewModal && (
           <div className="space-y-6">
@@ -951,23 +976,31 @@ const Pending = () => {
                 </div>
              </div>
 
-             <div className="flex items-center gap-3 pt-6 border-t border-zinc-100">
+             <div className="flex flex-col-reverse sm:flex-row items-center gap-2.5 sm:gap-3 pt-6 border-t border-zinc-100">
                 <Button 
+                   type="button"
                    variant="danger" 
-                   className="flex-1" 
+                   className="w-full sm:flex-1" 
+                   disabled={actionLoading === reviewModal._id}
                    onClick={() => {
+                      const target = reviewModal;
                       setReviewModal(null);
-                      setDueModal(reviewModal);
+                      setDueModal(target);
                    }}
                 >
                    Reject Submission
                 </Button>
                 <Button 
+                   type="button"
                    variant="primary" 
-                   className="flex-1" 
+                   className="w-full sm:flex-1" 
                    onClick={async () => {
-                      await handleApprove(reviewModal._id);
-                      setReviewModal(null);
+                      try {
+                        await handleApprove(reviewModal._id);
+                        setReviewModal(null);
+                      } catch (err) {
+                        toast.error(err?.message || 'Approval failed. Please try again.');
+                      }
                    }}
                    loading={actionLoading === reviewModal._id}
                 >

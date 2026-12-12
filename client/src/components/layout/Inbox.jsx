@@ -90,7 +90,7 @@ const Inbox = () => {
             className="fixed inset-0 z-40 bg-navy/5 backdrop-blur-[1px]" 
             onClick={() => setIsOpen(false)} 
           />
-          <div className="absolute right-0 mt-3 w-[340px] sm:w-[400px] bg-white rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden z-50 animate-in fade-in zoom-in-95 duration-200 origin-top-right">
+          <div className="absolute right-0 mt-3 w-[calc(100vw-24px)] max-w-[380px] sm:w-[400px] bg-white rounded-2xl shadow-2xl border border-zinc-200 overflow-hidden z-50 animate-in fade-in zoom-in-95 duration-200 origin-top-right">
             {/* Header */}
             <div className="px-5 py-4 border-b border-zinc-100 bg-zinc-50/50 flex items-center justify-between">
               <div>

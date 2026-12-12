@@ -11,7 +11,7 @@ import { PageSpinner } from '../../components/ui/Spinner';
 const MyClasses = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { data, loading, error } = useApi(getMyClasses, { immediate: true });
+  const { data, loading, error, request: fetchClasses } = useApi(getMyClasses, { immediate: true });
 
   const classes = data?.data || [];
 
@@ -27,7 +27,7 @@ const MyClasses = () => {
         </div>
         <h3 className="text-navy font-brand text-xl">Failed to load classes</h3>
         <p className="text-sm text-zinc-500 max-w-xs">{error}</p>
-        <Button onClick={() => window.location.reload()} variant="outline" className="rounded-full px-8">Retry Sync</Button>
+        <Button onClick={() => fetchClasses()} variant="secondary" className="rounded-full px-8">Retry Sync</Button>
       </div>
     );
   }
@@ -45,8 +45,8 @@ const MyClasses = () => {
             </div>
             <h3 className="text-navy font-brand text-xl mb-2">No Classes Assigned</h3>
             <p className="text-sm text-zinc-500 max-w-sm mx-auto">
-              You have no active Class Teacher or Subject Faculty assignments in the currently. 
-              Verify assignments in the identity management portal.
+              You have no active Class Teacher or Subject Faculty assignments at the moment.
+              Verify assignments in the department faculty directory.
             </p>
           </div>
         ) : (
@@ -92,12 +92,7 @@ const MyClasses = () => {
                   </div>
                 )}
 
-                <div className="pt-4 flex items-center justify-between">
-                  <div className="flex -space-x-2">
-                    {/* <div className="h-6 w-6 rounded-full border-2 border-white bg-zinc-100 flex items-center justify-center text-[10px] font-bold text-zinc-400"></div> */}
-                    {/* <div className="h-6 w-6 rounded-full border-2 border-white bg-indigo-500 flex items-center justify-center text-[8px] font-bold text-white"></div> */}
-                  </div>
-                  
+                <div className="pt-4 flex items-center justify-end">
                   <button 
                     onClick={() => navigate('/faculty/pending', { 
                       state: { 

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import PageWrapper from '../../components/layout/PageWrapper';
 import Badge from '../../components/ui/Badge';
 import { useApi } from '../../hooks/useApi';
@@ -16,7 +16,19 @@ import { Link } from 'react-router-dom';
 
 const History = () => {
   const { data, loading, error } = useApi(getStudentHistory);
-  const records = data?.data || [];
+  const [searchQuery, setSearchQuery] = useState('');
+  const records = useMemo(() => data?.data || [], [data?.data]);
+  const filteredRecords = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return records;
+    return records.filter((record) => {
+      const year = String(record.academicYear || '').toLowerCase();
+      const cls = String(record.className || '').toLowerCase();
+      const sem = record.semester ? `semester ${record.semester}` : '';
+      const status = String(record.status || '').toLowerCase();
+      return year.includes(q) || cls.includes(q) || sem.includes(q) || status.includes(q);
+    });
+  }, [records, searchQuery]);
 
   if (loading && !data) {
     return (
@@ -50,19 +62,21 @@ const History = () => {
         {records.length > 0 && (
           <div className="relative group max-w-md mb-6">
             <div className="absolute inset-y-0 left-4 flex items-center pointer-events-none">
-              <Search className="text-zinc-300 group-focus-within:text-navy transition-colors" size={16} />
+              <Search className="text-indigo-600 group-focus-within:text-indigo-700 transition-colors" size={16} />
             </div>
             <input 
               type="text" 
-              placeholder="Search by session or semester..."
-              className="w-full bg-white border border-zinc-200 rounded-xl py-3 pl-12 pr-4 text-xs font-bold text-navy placeholder:text-zinc-300 focus:outline-none focus:ring-4 focus:ring-navy/5 focus:border-navy/20 transition-all shadow-sm"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search by session, class, or semester..."
+              className="w-full bg-white border-2 border-indigo-200/90 rounded-xl py-3 pl-12 pr-4 text-xs font-bold text-navy placeholder:text-slate-500 focus:outline-none focus:ring-4 focus:ring-indigo-500/15 focus:border-indigo-600 transition-all shadow-xs"
             />
           </div>
         )}
 
-        {records.length > 0 ? (
+        {filteredRecords.length > 0 ? (
           <div className="grid grid-cols-1 gap-5">
-            {records.map((record, i) => (
+            {filteredRecords.map((record, i) => (
               <motion.div
                 key={record.requestId}
                 initial={{ opacity: 0, y: 10 }}
@@ -125,10 +139,23 @@ const History = () => {
             >
               <HistoryIcon size={28} className="text-zinc-400" />
             </motion.div>
-            <h2 className="text-xl sm:text-2xl font-black text-navy tracking-tight mb-2">No History Found</h2>
+            <h2 className="text-xl sm:text-2xl font-black text-navy tracking-tight mb-2">
+              {searchQuery.trim() ? 'No Matching Records' : 'No History Found'}
+            </h2>
             <p className="max-w-[280px] sm:max-w-[320px] text-xs sm:text-sm font-medium text-muted-foreground mx-auto leading-relaxed">
-              Once an academic clearance cycle is completed and archived, it will be cataloged here.
+              {searchQuery.trim()
+                ? 'No archived clearance cycles match your search query.'
+                : 'Once an academic clearance cycle is completed and archived, it will be cataloged here.'}
             </p>
+            {searchQuery.trim() && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="mt-4 px-4 py-2 rounded-full bg-navy/5 hover:bg-navy/10 text-navy text-xs font-black uppercase tracking-wider transition-colors cursor-pointer"
+              >
+                Clear Search
+              </button>
+            )}
           </div>
         )}
       </div>

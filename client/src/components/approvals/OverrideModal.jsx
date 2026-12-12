@@ -17,9 +17,9 @@ const OverrideModal = ({ isOpen, onClose, student = {}, onConfirm }) => {
             This action will be logged and cannot be undone.
           </p>
         </div>
-        <div className="flex gap-3 justify-center pt-2">
-          <Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button>
-          <Button variant="accent" size="sm" onClick={onConfirm}>Confirm Override</Button>
+        <div className="flex flex-col-reverse sm:flex-row gap-2.5 sm:gap-3 justify-center pt-2">
+          <Button variant="secondary" size="sm" onClick={onClose} className="w-full sm:w-auto">Cancel</Button>
+          <Button variant="accent" size="sm" onClick={onConfirm} className="w-full sm:w-auto">Confirm Override</Button>
         </div>
       </div>
     </Modal>

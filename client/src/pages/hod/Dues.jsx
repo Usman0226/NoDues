@@ -18,6 +18,7 @@ const Dues = () => {
   const [overrideTarget, setOverrideTarget] = useState(null);
   const [overrideRemark, setOverrideRemark] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [modalError, setModalError] = useState('');
   const [selectedIds, setSelectedIds] = useState([]);
   const [showBulkOverride, setShowBulkOverride] = useState(false);
   const [bulkRemark, setBulkRemark] = useState('');
@@ -89,35 +90,50 @@ const Dues = () => {
     }
   ];
 
-  const handleOverride = async () => {
-    if (!overrideRemark.trim() || !overrideTarget) return;
+  const handleOverride = async (e) => {
+    e?.preventDefault();
+    if (!overrideRemark.trim() || !overrideTarget) {
+      setModalError('Please provide an override reason.');
+      return;
+    }
+    setModalError('');
     setSubmitting(true);
     try {
-      await overrideDue({ requestId: overrideTarget.requestId, overrideRemark });
+      await overrideDue({ requestId: overrideTarget.requestId, overrideRemark: overrideRemark.trim() });
       toast.success('Clearance overridden successfully.');
       setOverrideTarget(null);
+      setOverrideRemark('');
       fetchDues();
     } catch (err) {
-      toast.error(err.response?.data?.error || 'Failed to override due.');
+      const msg = err?.message || 'Failed to override due.';
+      setModalError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleBulkOverride = async () => {
-    if (!bulkRemark.trim()) return toast.error('Please provide an override reason');
+  const handleBulkOverride = async (e) => {
+    e?.preventDefault();
+    if (!bulkRemark.trim()) {
+      setModalError('Please provide an override reason.');
+      return toast.error('Please provide an override reason');
+    }
     const requestIds = [...new Set(selectedIds.map(id => id.split('-')[0]))];
     
+    setModalError('');
     setSubmitting(true);
     try {
-      await bulkOverrideDues({ requestIds, overrideRemark: bulkRemark });
+      await bulkOverrideDues({ requestIds, overrideRemark: bulkRemark.trim() });
       toast.success(`Clearance overridden for ${requestIds.length} students`);
       setShowBulkOverride(false);
       setBulkRemark('');
       setSelectedIds([]);
       fetchDues();
     } catch (err) {
-      toast.error(err.response?.data?.error || 'Failed to bulk override dues.');
+      const msg = err?.message || 'Failed to bulk override dues.';
+      setModalError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -130,7 +146,7 @@ const Dues = () => {
         <div className="mb-6 p-4 rounded-xl bg-red-50/50 border border-red-100 flex items-center justify-between">
           <p className="text-sm text-red-600 font-medium">{error}</p>
           <Button 
-            variant="outline" 
+            variant="secondary" 
             size="sm" 
             onClick={async () => {
               const hide = showGlobalLoader('Refreshing Dues Record...');
@@ -164,7 +180,7 @@ const Dues = () => {
         onSelectionChange={setSelectedIds}
         bulkActions={[
           { 
-            label: 'Bulk Override Details', 
+            label: 'Bulk Override', 
             icon: CheckCircle, 
             onClick: () => setShowBulkOverride(true) 
           }
@@ -172,8 +188,13 @@ const Dues = () => {
       />
 
       {overrideTarget && (
-        <Modal isOpen={!!overrideTarget} title="Manual Clearance Override" onClose={() => setOverrideTarget(null)}>
-          <div className="space-y-6">
+        <Modal
+          isOpen={!!overrideTarget}
+          title="Manual Clearance Override"
+          onClose={() => { setOverrideTarget(null); setModalError(''); }}
+          preventClose={submitting}
+        >
+          <form onSubmit={handleOverride} className="space-y-6">
             <div className="p-4 rounded-xl bg-amber-50 border border-amber-100">
               <div className="flex items-center gap-3 mb-2">
                 <AlertTriangle className="text-amber-600" size={18} />
@@ -184,8 +205,14 @@ const Dues = () => {
               </p>
             </div>
 
+            {modalError && (
+              <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+                {modalError}
+              </div>
+            )}
+
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                 <div className="p-3 bg-offwhite rounded-lg border border-muted/50">
                   <p className="text-[10px] uppercase font-black tracking-widest text-muted-foreground mb-1">Student</p>
                   <p className="text-sm font-bold text-navy">{overrideTarget.name}</p>
@@ -197,30 +224,36 @@ const Dues = () => {
               </div>
 
               <div>
-                <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Override Remark (Required)</label>
+                <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Override Remark <span className="text-red-500">*</span></label>
                 <textarea 
                   value={overrideRemark}
                   onChange={(e) => setOverrideRemark(e.target.value)}
                   className="w-full px-4 py-3 rounded-xl border border-muted bg-offwhite/50 text-sm focus:outline-none focus:ring-2 focus:ring-navy/5 font-medium transition-all"
                   placeholder="State the reason for manual clearance..."
                   rows={3}
+                  required
                 />
               </div>
             </div>
 
-            <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => setOverrideTarget(null)}>Cancel</Button>
-              <Button variant="primary" onClick={handleOverride} loading={submitting} disabled={!overrideRemark.trim()}>
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button type="button" variant="ghost" onClick={() => { setOverrideTarget(null); setModalError(''); }} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+              <Button type="submit" variant="primary" loading={submitting} disabled={!overrideRemark.trim()} className="w-full sm:w-auto">
                 Confirm Override
               </Button>
             </div>
-          </div>
+          </form>
         </Modal>
       )}
 
       {showBulkOverride && (
-        <Modal isOpen={showBulkOverride} title="Bulk Clearance Override" onClose={() => setShowBulkOverride(false)}>
-          <div className="space-y-6">
+        <Modal
+          isOpen={showBulkOverride}
+          title="Bulk Clearance Override"
+          onClose={() => { setShowBulkOverride(false); setModalError(''); }}
+          preventClose={submitting}
+        >
+          <form onSubmit={handleBulkOverride} className="space-y-6">
             <div className="flex items-center gap-4 p-4 rounded-2xl bg-navy text-white shadow-xl overflow-hidden relative">
               <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-500/10 rounded-full -mr-16 -mt-16 blur-3xl"></div>
               <div className="w-12 h-12 rounded-xl bg-white/10 flex items-center justify-center text-xl font-black shrink-0 border border-white/10">
@@ -232,24 +265,31 @@ const Dues = () => {
               </div>
             </div>
 
+            {modalError && (
+              <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+                {modalError}
+              </div>
+            )}
+
             <div>
-              <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Universal Reason for Clearance</label>
+              <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Universal Reason for Clearance <span className="text-red-500">*</span></label>
               <textarea 
                 value={bulkRemark} 
                 onChange={(e) => setBulkRemark(e.target.value)} 
                 rows={3}
                 className="w-full px-4 py-3 rounded-xl border border-muted bg-offwhite/50 text-sm focus:outline-none focus:ring-2 focus:ring-navy/5 font-medium transition-all"
                 placeholder="Required for audit trail..." 
+                required
               />
             </div>
 
-            <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => setShowBulkOverride(false)}>Cancel</Button>
-              <Button variant="primary" onClick={handleBulkOverride} loading={submitting} disabled={!bulkRemark.trim()}>
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button type="button" variant="ghost" onClick={() => { setShowBulkOverride(false); setModalError(''); }} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+              <Button type="submit" variant="primary" loading={submitting} disabled={!bulkRemark.trim()} className="w-full sm:w-auto">
                 Clear All Selected
               </Button>
             </div>
-          </div>
+          </form>
         </Modal>
       )}
     </PageWrapper>

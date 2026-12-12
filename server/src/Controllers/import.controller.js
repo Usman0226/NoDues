@@ -32,7 +32,14 @@ import crypto from 'crypto';
 import { invalidateEntityCache } from '../utils/cacheHooks.js';
 import Task from '../models/Task.js';
 import { startSafeTransaction, commitSafeTransaction, abortSafeTransaction } from '../utils/safeTransaction.js';
-import { bulkSyncMentorUpdate, resolveStudentAcademicYear, syncClassChange, syncMissingStudentBatchEnrollments } from '../utils/batchSync.js';
+import {
+  bulkSyncMentorUpdate,
+  bulkSyncElectiveAssignments,
+  resolveStudentAcademicYear,
+  syncClassChange,
+  syncMissingStudentBatchEnrollments,
+} from '../utils/batchSync.js';
+import { enqueueAndRunSync } from '../services/syncOutbox.js';
 
 const validateEmail = (email) => /^\S+@\S+\.\S+$/.test(email);
 
@@ -1003,8 +1010,12 @@ export const commitFaculty = asyncHandler(async (req, res, next) => {
 
         const member = memberArray[0];
 
-        sendCredentialEmail(member.email, member.name, member.email, tempPassword, 'faculty')
-          .catch(err => logger.error('Credential email failed in batch import', { email: member.email, error: err.message }));
+        sendCredentialEmail(member.email, member.name, member.email, tempPassword, 'faculty', {
+          inline: false,
+          dedupeKey: `faculty_import_cred:${member._id}`,
+          triggeredBy: (req.user?._id || 'BATCH_IMPORT').toString(),
+        })
+          .catch(err => logger.error('Credential email queue failed in batch import', { email: member.email, error: err.message }));
 
         createdIds.push(member._id);
       } catch (err) {
@@ -1240,6 +1251,10 @@ export const commitElectives = asyncHandler(async (req, res, next) => {
 
     await commitSafeTransaction(session);
 
+    if (updatedIds.length > 0) {
+      await bulkSyncElectiveAssignments(updatedIds, 'ELECTIVE_IMPORT_COMMIT');
+    }
+
     logger.audit('ELECTIVE_IMPORT_COMMIT', {
       actor: req.user.userId,
       meta: { 
@@ -1459,10 +1474,22 @@ export const commitMentors = asyncHandler(async (req, res, next) => {
       return acc;
     }, {});
 
-    // Run syncs in parallel background
-    Promise.all(Object.entries(mentorGroups).map(([mid, data]) => 
-      bulkSyncMentorUpdate(data.ids, mid, data.name)
-    )).catch(err => logger.error('bulk_mentor_sync_background_failed', { error: err.message }));
+    // Run syncs via outbox/inline so transient failures retry automatically
+    await Promise.all(
+      Object.entries(mentorGroups).map(([mid, data]) =>
+        bulkSyncMentorUpdate(data.ids, mid, data.name).catch(async (err) => {
+          logger.error('bulk_mentor_sync_inline_failed', { error: err.message });
+          for (const cid of affectedClassIds) {
+            await enqueueAndRunSync({
+              scope: 'class',
+              targetId: cid,
+              reason: 'MENTOR_IMPORT_RETRY',
+              inline: false,
+            });
+          }
+        })
+      )
+    );
 
     affectedClassIds.forEach(cid => invalidateEntityCache('class', cid));
 

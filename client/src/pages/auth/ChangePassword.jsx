@@ -17,6 +17,7 @@ const ChangePassword = () => {
   const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [formError, setFormError] = useState('');
   const { loading, request } = useApi(changePassword, { immediate: false });
 
   const handleSubmit = async (e) => {
@@ -24,21 +25,30 @@ const ChangePassword = () => {
     if (loading) return;
     
     if (!current || !newPwd || !confirm) {
-      return toast.error('All fields are required');
+      const msg = 'All password fields are required.';
+      setFormError(msg);
+      return toast.error(msg);
     }
 
     if (newPwd !== confirm) {
-      return toast.error('New passwords do not match');
+      const msg = 'New passwords do not match.';
+      setFormError(msg);
+      return toast.error(msg);
     }
 
     if (newPwd.length < 8) {
-      return toast.error('Password must be at least 8 characters');
+      const msg = 'Password must be at least 8 characters.';
+      setFormError(msg);
+      return toast.error(msg);
     }
 
     if (newPwd === current) {
-      return toast.error('New password must differ from current password');
+      const msg = 'New password must differ from current password.';
+      setFormError(msg);
+      return toast.error(msg);
     }
 
+    setFormError('');
     try {
       const res = await request({ 
         oldPassword: current, 
@@ -63,17 +73,25 @@ const ChangePassword = () => {
       toast.success('Password updated successfully!');
       navigate(-1);
     } catch (err) {
-      toast.error(err?.message || 'Failed to update password');
+      const msg = err?.message || 'Failed to update password';
+      setFormError(msg);
+      toast.error(msg);
     }
   };
 
   return (
     <PageWrapper title="Security Settings" subtitle="Update your institutional credentials">
       <div className="max-w-md">
-        <form onSubmit={handleSubmit} className="bg-white rounded-xl border border-muted shadow-sm p-8 space-y-6 relative overflow-hidden">
+        <form onSubmit={handleSubmit} noValidate className="bg-white rounded-xl border border-muted shadow-sm p-5 sm:p-8 space-y-6 relative overflow-hidden">
           <div className="absolute top-0 right-0 p-6 opacity-5 pointer-events-none">
              <ShieldCheck size={80} strokeWidth={1} />
           </div>
+
+          {formError && (
+            <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 relative z-10">
+              {formError}
+            </div>
+          )}
 
           <div className="space-y-5 relative z-10">
             <div>

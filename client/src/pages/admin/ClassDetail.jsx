@@ -333,7 +333,7 @@ const ClassDetail = () => {
       const res = await propagateCohortSubjects(classId, { overwrite: false });
       toast.success(res?.data?.message || res?.message || 'Curriculum synchronized across cohort sections');
     } catch (err) {
-      toast.error(err?.response?.data?.message || err?.message || 'Failed to sync cohort subjects');
+      toast.error(err?.message || 'Failed to sync cohort subjects');
     } finally {
       setSyncingCohort(false);
     }
@@ -491,7 +491,7 @@ const ClassDetail = () => {
       if (previousCache) {
         queryClient.setQueryData(['class', classId], previousCache);
       }
-      toast.error(err?.response?.data?.error?.message || err?.message || 'Failed to update faculty');
+      toast.error(err?.message || 'Failed to update faculty');
     } finally {
       setUpdatingAssignmentId(null);
     }
@@ -575,8 +575,7 @@ const ClassDetail = () => {
       setShowManageElectives(false);
       fetchClass();
     } catch (err) {
-      console.warn(err);
-      toast.error('Failed to fully update electives');
+      toast.error(err?.message || 'Failed to fully update electives');
     } finally {
       setSubmitting(false);
     }
@@ -622,8 +621,7 @@ const ClassDetail = () => {
       setShowMapElective(false);
       fetchClass();
     } catch (err) {
-      console.warn(err);
-      toast.error('Failed to update some mappings. Partial completion may have occurred.');
+      toast.error(err?.message || 'Failed to update some mappings. Partial completion may have occurred.');
     } finally {
       setSubmitting(false);
     }
@@ -1158,9 +1156,9 @@ const ClassDetail = () => {
               </div>
             )}
 
-            <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => setShowInitiate(false)}>Cancel</Button>
-              <Button variant="primary" disabled={!canInitiate} onClick={onInitiateSubmit} loading={submitting} className="gap-2">
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button variant="ghost" onClick={() => setShowInitiate(false)} className="w-full sm:w-auto">Cancel</Button>
+              <Button variant="primary" disabled={!canInitiate} onClick={onInitiateSubmit} loading={submitting} className="gap-2 w-full sm:w-auto">
                 <Play size={16} fill="currentColor" /> Start Batch Cycle
               </Button>
             </div>
@@ -1171,27 +1169,27 @@ const ClassDetail = () => {
       {showImport && (
         <Modal 
           isOpen={!!showImport} 
-          title={`Bulk ${showImport.charAt(0).toUpperCase() + showImport.slice(1)} Import`} 
+          title={`Import ${showImport.charAt(0).toUpperCase() + showImport.slice(1)}`} 
           onClose={() => setShowImport(null)}
-          size="4xl"
-          bodyClassName="overflow-hidden flex flex-col p-4 sm:p-5"
+          size="2xl"
+          bodyClassName="overflow-y-auto overflow-x-hidden lg:overflow-hidden flex flex-col p-3.5 sm:p-5"
         >
           <ImportStepper 
             type={showImport} 
             classId={classId}
-            contextLabel={`Context: ${classData?.name}`} 
+            contextLabel={classData?.name} 
             onComplete={() => { setShowImport(null); fetchClass(); }} 
           />
         </Modal>
       )}
 
       {showAddStudent && (
-        <Modal isOpen={showAddStudent} title="Register New Candidate" onClose={() => setShowAddStudent(false)}>
+        <Modal isOpen={showAddStudent} title="Add Student" onClose={() => setShowAddStudent(false)} preventClose={submitting}>
            <div className="space-y-6">
               <div className="p-5 rounded-2xl bg-offwhite/50 border border-muted/40 mb-5 shadow-sm text-xs text-muted-foreground">
                  This will create a new student record and automatically link them to <strong>{classData?.name}</strong>.
               </div>
-              <div className="grid grid-cols-2 gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
                 <div>
                   <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Roll Number</label>
                   <input 
@@ -1222,9 +1220,9 @@ const ClassDetail = () => {
                   />
               </div>
 
-             <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => setShowAddStudent(false)}>Cancel</Button>
-              <Button variant="primary" onClick={handleCreateStudentSubmit} loading={submitting}>
+             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button variant="ghost" onClick={() => setShowAddStudent(false)} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+              <Button variant="primary" onClick={handleCreateStudentSubmit} loading={submitting} className="w-full sm:w-auto">
                 Register & Enroll
               </Button>
             </div>
@@ -1253,9 +1251,9 @@ const ClassDetail = () => {
                   />
              </div>
              
-             <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => setShowClone(false)}>Cancel</Button>
-              <Button variant="primary" onClick={handleCloneSubjects} loading={submitting} className="gap-2">
+             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button variant="ghost" onClick={() => setShowClone(false)} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+              <Button variant="primary" onClick={handleCloneSubjects} loading={submitting} className="gap-2 w-full sm:w-auto">
                 Import Subjects
               </Button>
             </div>
@@ -1264,9 +1262,9 @@ const ClassDetail = () => {
       )}
 
       {showEditStudent && (
-        <Modal isOpen={showEditStudent} title="Edit Candidate Record" onClose={() => setShowEditStudent(false)}>
+        <Modal isOpen={showEditStudent} title="Edit Student" onClose={() => setShowEditStudent(false)} preventClose={submitting}>
            <div className="space-y-6">
-              <div className="grid grid-cols-2 gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
                 <div>
                   <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Roll Number</label>
                   <input 
@@ -1295,9 +1293,9 @@ const ClassDetail = () => {
                   />
               </div>
 
-             <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => setShowEditStudent(false)}>Cancel</Button>
-              <Button variant="primary" onClick={handleEditStudentSubmit} loading={submitting}>
+             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button variant="ghost" onClick={() => setShowEditStudent(false)} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+              <Button variant="primary" onClick={handleEditStudentSubmit} loading={submitting} className="w-full sm:w-auto">
                 Save Identity
               </Button>
             </div>
@@ -1337,9 +1335,9 @@ const ClassDetail = () => {
                   />
               </div>
 
-             <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => setShowAssignMentor(false)}>Cancel</Button>
-              <Button variant="primary" onClick={handleAssignMentorSubmit} loading={submitting}>
+             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button variant="ghost" onClick={() => setShowAssignMentor(false)} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+              <Button variant="primary" onClick={handleAssignMentorSubmit} loading={submitting} className="w-full sm:w-auto">
                 Update Mentor
               </Button>
             </div>
@@ -1357,16 +1355,16 @@ const ClassDetail = () => {
               
               <div className="space-y-2">
                  {subjects.filter(s => s.isElective).map(e => (
-                   <label key={e.subjectId} className="flex items-center gap-3 p-4 rounded-xl border border-muted/30 hover:bg-offwhite/50 cursor-pointer transition-all duration-300 hover:shadow-sm">
-                      <div className="flex items-center gap-3">
+                   <label key={e.subjectId} className="flex flex-wrap items-center justify-between gap-2 p-4 rounded-xl border border-muted/30 hover:bg-offwhite/50 cursor-pointer transition-all duration-300 hover:shadow-sm">
+                      <div className="flex items-center gap-3 min-w-0">
                          <input 
                            type="checkbox"
-                           className="w-4 h-4 rounded-md border-muted text-navy focus:ring-navy"
+                           className="w-4 h-4 rounded-md border-muted text-navy focus:ring-navy shrink-0"
                            checked={studentElectiveSelections[e.subjectId] || false}
                            onChange={(evt) => setStudentElectiveSelections({ ...studentElectiveSelections, [e.subjectId]: evt.target.checked })}
                          />
-                         <div>
-                            <p className="text-xs font-bold text-navy">{e.subjectName}</p>
+                         <div className="min-w-0">
+                            <p className="text-xs font-bold text-navy truncate">{e.subjectName}</p>
                             <p className="text-[9px] text-muted-foreground font-mono uppercase">{e.subjectCode}</p>
                          </div>
                       </div>
@@ -1380,9 +1378,9 @@ const ClassDetail = () => {
                  )}
               </div>
 
-             <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => setShowManageElectives(false)}>Cancel</Button>
-              <Button variant="primary" onClick={handleManageElectivesSubmit} loading={submitting}>
+             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button variant="ghost" onClick={() => setShowManageElectives(false)} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+              <Button variant="primary" onClick={handleManageElectivesSubmit} loading={submitting} className="w-full sm:w-auto">
                 Save Enrollments
               </Button>
             </div>
@@ -1443,9 +1441,9 @@ const ClassDetail = () => {
                 />
              </div>
              
-             <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => setShowAddSubject(false)}>Cancel</Button>
-              <Button variant="primary" onClick={handleAddSubjectSubmit} loading={submitting}>
+             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button variant="ghost" onClick={() => setShowAddSubject(false)} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+              <Button variant="primary" onClick={handleAddSubjectSubmit} loading={submitting} className="w-full sm:w-auto">
                 Add Subject
               </Button>
             </div>
@@ -1454,12 +1452,12 @@ const ClassDetail = () => {
       )}
 
       {showQuickAddSubject && (
-        <Modal isOpen={showQuickAddSubject} title="Create New Subject" onClose={() => setShowQuickAddSubject(false)}>
+        <Modal isOpen={showQuickAddSubject} title="Create New Subject" onClose={() => setShowQuickAddSubject(false)} preventClose={submitting}>
            <div className="space-y-6">
               <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-[10px] text-amber-800 uppercase font-black tracking-widest leading-relaxed">
                  This will add a new subject to the department catalogue for {classData?.departmentName}.
               </div>
-              <div className="grid grid-cols-2 gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
                 <div>
                   <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Subject Code</label>
                   <input 
@@ -1493,9 +1491,9 @@ const ClassDetail = () => {
                 </div>
               </label>
 
-             <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => setShowQuickAddSubject(false)}>Cancel</Button>
-              <Button variant="primary" onClick={handleQuickSubjectSubmit} loading={submitting}>
+             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button variant="ghost" onClick={() => setShowQuickAddSubject(false)} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+              <Button variant="primary" onClick={handleQuickSubjectSubmit} loading={submitting} className="w-full sm:w-auto">
                 Create Subject
               </Button>
             </div>
@@ -1534,9 +1532,9 @@ const ClassDetail = () => {
                 />
              </div>
              
-             <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => setShowEditSubject(false)}>Cancel</Button>
-              <Button variant="primary" onClick={handleEditSubjectSubmit} loading={submitting}>
+             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button variant="ghost" onClick={() => setShowEditSubject(false)} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+              <Button variant="primary" onClick={handleEditSubjectSubmit} loading={submitting} className="w-full sm:w-auto">
                 Save Changes
               </Button>
             </div>
@@ -1608,9 +1606,9 @@ const ClassDetail = () => {
                 </div>
              </div>
              
-             <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => setShowMapElective(false)}>Cancel</Button>
-              <Button variant="primary" onClick={handleMapElectiveSubmit} loading={submitting}>
+             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button variant="ghost" onClick={() => setShowMapElective(false)} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+              <Button variant="primary" onClick={handleMapElectiveSubmit} loading={submitting} className="w-full sm:w-auto">
                 Save Batch Mappings
               </Button>
             </div>
@@ -1645,9 +1643,9 @@ const ClassDetail = () => {
                placeholder="No Mentor Assigned"
              />
           </div>
-          <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-            <Button variant="ghost" onClick={() => setShowBulkAssignMentor(false)}>Cancel</Button>
-            <Button variant="primary" onClick={handleBulkAssignMentor} loading={submitting}>Assign Mentor</Button>
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+            <Button variant="ghost" onClick={() => setShowBulkAssignMentor(false)} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+            <Button variant="primary" onClick={handleBulkAssignMentor} loading={submitting} className="w-full sm:w-auto">Assign Mentor</Button>
           </div>
         </div>
       </Modal>

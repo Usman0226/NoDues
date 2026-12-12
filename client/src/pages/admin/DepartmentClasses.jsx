@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useParams, Link, useNavigate } from 'react-router-dom';
+import { useParams, useSearchParams, Link, useNavigate } from 'react-router-dom';
 import {motion, AnimatePresence } from 'framer-motion';
 import PageWrapper from '../../components/layout/PageWrapper';
 import Button from '../../components/ui/Button';
@@ -11,7 +11,7 @@ import { useApi } from '../../hooks/useApi';
 import { useAuth } from '../../hooks/useAuth';
 import { getClasses, createClass, updateClass, deleteClass, activateClass, getMasterCurriculum, syncMasterCurriculum } from '../../api/classes';
 import { getFaculty } from '../../api/faculty';
-import { getDepartment } from '../../api/departments';
+import { getDepartment, getDepartments } from '../../api/departments';
 import { useNavigationStack } from '../../hooks/useNavigationStack';
 import { ArrowLeft, Plus, BookOpen, Users, GraduationCap, Layers, ArrowRight, Copy, RefreshCw, AlertCircle, Edit, Trash2, ChevronLeft, ChevronRight, Inbox, CheckCircle, Sparkles, Wand2 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
@@ -42,11 +42,28 @@ const itemVariants = {
 
 const DepartmentClasses = () => {
   const { deptId: urlDeptId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const isHod = user?.role === 'hod' || user?.role === 'ao';
-  
-  // Fall back to user.departmentId for HoD accessing their own classes directly
-  const deptId = urlDeptId || user?.departmentId;
+  const isDirectAdminClasses = !isHod && !urlDeptId;
+
+  const { data: allDeptsResponse } = useApi(getDepartments, {
+    queryKey: ['departments'],
+    immediate: isDirectAdminClasses,
+    silent: true,
+  });
+  const allDepartments = useMemo(() => allDeptsResponse?.data || [], [allDeptsResponse?.data]);
+  const requestedDeptId = searchParams.get('dept');
+  const selectedAdminDeptId = useMemo(() => {
+    if (!isDirectAdminClasses) return null;
+    if (requestedDeptId && allDepartments.some((d) => d._id === requestedDeptId)) {
+      return requestedDeptId;
+    }
+    return allDepartments[0]?._id || null;
+  }, [isDirectAdminClasses, requestedDeptId, allDepartments]);
+
+  // Fall back to user.departmentId for HoD or selected department on /admin/classes
+  const deptId = urlDeptId || (isHod ? user?.departmentId : selectedAdminDeptId);
   
   const [showCreate, setShowCreate] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
@@ -54,6 +71,7 @@ const DepartmentClasses = () => {
   const [showActivate, setShowActivate] = useState(false);
   const [selectedClass, setSelectedClass] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
   const [promoteClassId, setPromoteClassId] = useState(null);
   const [showCohortPromote, setShowCohortPromote] = useState(false);
   const [cohortPromoteSem] = useState(1);
@@ -66,7 +84,7 @@ const DepartmentClasses = () => {
     if (!activeDeptId) return toast.error('Department context missing');
     try {
       const res = await getMasterCurriculum({ departmentId: activeDeptId, semester: sem });
-      const master = res?.data?.data || res?.data;
+      const master = res?.data;
       if (master?._id) {
         navigate(isHod ? `/hod/class/${master._id}` : `/admin/class/${master._id}`);
       } else {
@@ -85,7 +103,7 @@ const DepartmentClasses = () => {
       toast.success(res?.data?.message || `Synchronized Semester ${sem} master curriculum to all sections!`);
       fetchClasses();
     } catch (err) {
-      toast.error(err?.message || err?.response?.data?.message || 'Failed to synchronize curriculum');
+      toast.error(err?.message || 'Failed to synchronize curriculum');
     } finally {
       setSyncingSem(null);
     }
@@ -186,7 +204,7 @@ const DepartmentClasses = () => {
     } else if (activeDeptId) {
       getDepartment(activeDeptId)
         .then((res) => {
-          const name = res.data?.data?.name || res.data?.name;
+          const name = res?.data?.name || res?.name;
           if (name) setDepartmentName(name);
         })
         .catch(() => {});
@@ -197,34 +215,49 @@ const DepartmentClasses = () => {
     const deptLabel = departmentName || 'Academic Groups';
     const deptPath = isHod
       ? '/hod/classes'
-      : deptId
-      ? `/admin/departments/${deptId}/classes`
-      : '/admin/departments';
+      : urlDeptId
+      ? `/admin/departments/${urlDeptId}/classes`
+      : '/admin/classes';
 
     const crumbs = [
       { label: 'NoDues', path: isHod ? '/hod' : '/admin' },
       ...(isHod
         ? [{ label: 'Academic Groups', path: '/hod/classes', isCurrent: !activeSemester }]
-        : [
+        : urlDeptId
+        ? [
             { label: 'Departments', path: '/admin/departments' },
             { label: deptLabel, path: deptPath, isCurrent: !activeSemester }
+          ]
+        : [
+            { label: 'Classes', path: '/admin/classes' },
+            ...(departmentName ? [{ label: deptLabel, path: `/admin/classes?dept=${deptId}`, isCurrent: !activeSemester }] : [])
           ]),
       ...(activeSemester ? [{ label: `Semester ${activeSemester}`, isCurrent: true }] : [])
     ];
     setBreadcrumbs(crumbs);
-  }, [setBreadcrumbs, isHod, deptId, departmentName, activeSemester]);
+  }, [setBreadcrumbs, isHod, urlDeptId, deptId, departmentName, activeSemester]);
 
-  const handleCreate = async () => {
-    if (!formData.name || !formData.academicYear) return toast.error('Fields missing');
+  const handleCreate = async (e) => {
+    e?.preventDefault();
+    const name = formData.name.trim();
+    const academicYear = formData.academicYear.trim();
+    if (!name || !academicYear) {
+      const msg = 'Class Name and Academic Session are required.';
+      setFormError(msg);
+      return toast.error(msg);
+    }
+    setFormError('');
     setSubmitting(true);
     try {
-      await createClass(formData);
-      toast.success('New academic group established');
+      await createClass({ ...formData, name, academicYear });
+      toast.success('Class created successfully');
       setShowCreate(false);
       fetchClasses();
       setFormData({ name: '', semester: 1, academicYear: '2025-26', departmentId: deptId, classTeacherId: '' });
     } catch (err) {
-      toast.error(err?.message || 'Failed to create group');
+      const msg = err?.message || 'Failed to create class';
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -235,6 +268,7 @@ const DepartmentClasses = () => {
         e.preventDefault();
         e.stopPropagation();
     }
+    setFormError('');
     setSelectedClass(cls);
     setFormData({
       name: cls.name,
@@ -246,16 +280,26 @@ const DepartmentClasses = () => {
     setShowEdit(true);
   };
 
-  const handleEditSubmit = async () => {
-    if (!formData.name || !formData.academicYear) return toast.error('Fields missing');
+  const handleEditSubmit = async (e) => {
+    e?.preventDefault();
+    const name = formData.name.trim();
+    const academicYear = formData.academicYear.trim();
+    if (!name || !academicYear) {
+      const msg = 'Class Name and Academic Session are required.';
+      setFormError(msg);
+      return toast.error(msg);
+    }
+    setFormError('');
     setSubmitting(true);
     try {
-      await updateClass(selectedClass._id, formData);
-      toast.success('Academic group updated');
+      await updateClass(selectedClass._id, { ...formData, name, academicYear });
+      toast.success('Class updated successfully');
       setShowEdit(false);
       fetchClasses();
     } catch (err) {
-      toast.error(err?.message || 'Failed to update group');
+      const msg = err?.message || 'Failed to update class';
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -377,6 +421,30 @@ const DepartmentClasses = () => {
         </div>
       }
     >
+      {isDirectAdminClasses && allDepartments.length > 0 && (
+        <div className="mb-5 flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+          <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground shrink-0 mr-1">
+            Department:
+          </span>
+          {allDepartments.map((dept) => {
+            const active = dept._id === deptId;
+            return (
+              <button
+                key={dept._id}
+                type="button"
+                onClick={() => setSearchParams({ dept: dept._id })}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-navy text-white shadow-sm'
+                    : 'bg-white text-muted-foreground hover:text-navy border border-zinc-200'
+                }`}
+              >
+                {dept.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <AnimatePresence mode="wait">
         {loading && !classes.length ? (
@@ -453,7 +521,7 @@ const DepartmentClasses = () => {
                  <span>Create Section Manually</span>
                </Button>
                <Button
-                 variant="outline"
+                 variant="secondary"
                  size="md"
                  onClick={() => fetchClasses()}
                  className="flex items-center gap-1.5 text-xs text-muted-foreground"
@@ -690,19 +758,34 @@ const DepartmentClasses = () => {
       )}
 
       {showCreate && (
-        <Modal isOpen={showCreate} title="Instantiate Academic Group" onClose={() => setShowCreate(false)}>
-          <div className="space-y-6">
+        <Modal
+          isOpen={showCreate}
+          title="Create Academic Group"
+          onClose={() => {
+            setShowCreate(false);
+            setFormError('');
+          }}
+          preventClose={submitting}
+        >
+          <form onSubmit={handleCreate} noValidate className="space-y-6">
+            {formError && (
+              <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-start gap-2">
+                <AlertCircle size={15} className="shrink-0 mt-0.5 text-red-500" />
+                <span>{formError}</span>
+              </div>
+            )}
             <div>
-              <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Group Identifier</label>
+              <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Class / Section Name <span className="text-red-500">*</span></label>
               <input 
                 type="text" 
                 value={formData.name}
                 onChange={e => setFormData({...formData, name: e.target.value})}
                 className="w-full h-11 px-4 rounded-xl border border-muted bg-offwhite/50 text-sm focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all font-bold" 
-                placeholder="e.g. CSE-A Sem 5" 
+                placeholder="e.g. CSE-A" 
+                required
               />
             </div>
-            <div className="grid grid-cols-2 gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
               <div>
                 <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Semester</label>
                  <SearchableSelect 
@@ -717,13 +800,14 @@ const DepartmentClasses = () => {
                  />
               </div>
               <div>
-                <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Academic Session</label>
+                <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Academic Session <span className="text-red-500">*</span></label>
                 <input 
                   type="text" 
                   value={formData.academicYear}
                   onChange={e => setFormData({...formData, academicYear: e.target.value})}
                   className="w-full h-11 px-4 rounded-xl border border-muted bg-offwhite/50 text-sm focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all" 
                   placeholder="2025-26" 
+                  required
                 />
               </div>
             </div>
@@ -740,28 +824,43 @@ const DepartmentClasses = () => {
                 placeholder="Select Faculty"
               />
             </div>
-            <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => setShowCreate(false)}>Abort</Button>
-              <Button variant="primary" onClick={handleCreate} loading={submitting}>Establish Class</Button>
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button type="button" variant="ghost" onClick={() => { setShowCreate(false); setFormError(''); }} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+              <Button type="submit" variant="primary" loading={submitting} className="w-full sm:w-auto">Create Class</Button>
             </div>
-          </div>
+          </form>
         </Modal>
       )}
 
       {showEdit && (
-        <Modal isOpen={showEdit} title="Modify Academic Group" onClose={() => setShowEdit(false)}>
-          <div className="space-y-6">
+        <Modal
+          isOpen={showEdit}
+          title="Edit Academic Group"
+          onClose={() => {
+            setShowEdit(false);
+            setFormError('');
+          }}
+          preventClose={submitting}
+        >
+          <form onSubmit={handleEditSubmit} noValidate className="space-y-6">
+            {formError && (
+              <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700 flex items-start gap-2">
+                <AlertCircle size={15} className="shrink-0 mt-0.5 text-red-500" />
+                <span>{formError}</span>
+              </div>
+            )}
             <div>
-              <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Group Identifier</label>
+              <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Class / Section Name <span className="text-red-500">*</span></label>
               <input 
                 type="text" 
                 value={formData.name}
                 onChange={e => setFormData({...formData, name: e.target.value})}
                 className="w-full h-11 px-4 rounded-xl border border-muted bg-offwhite/50 text-sm focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all font-bold" 
-                placeholder="e.g. CSE-A Sem 5" 
+                placeholder="e.g. CSE-A" 
+                required
               />
             </div>
-            <div className="grid grid-cols-2 gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
               <div>
                 <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Semester</label>
                  <SearchableSelect 
@@ -776,13 +875,14 @@ const DepartmentClasses = () => {
                  />
               </div>
               <div>
-                <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Academic Session</label>
+                <label className="block text-[10px] uppercase tracking-widest font-black text-muted-foreground mb-2">Academic Session <span className="text-red-500">*</span></label>
                 <input 
                   type="text" 
                   value={formData.academicYear}
                   onChange={e => setFormData({...formData, academicYear: e.target.value})}
                   className="w-full h-11 px-4 rounded-xl border border-muted bg-offwhite/50 text-sm focus:outline-none focus:ring-2 focus:ring-navy/5 transition-all" 
                   placeholder="2025-26" 
+                  required
                 />
               </div>
             </div>
@@ -799,11 +899,11 @@ const DepartmentClasses = () => {
                 placeholder="Select Faculty"
               />
             </div>
-            <div className="flex justify-end gap-3 pt-6 border-t border-muted/30">
-              <Button variant="ghost" onClick={() => setShowEdit(false)}>Cancel</Button>
-              <Button variant="primary" onClick={handleEditSubmit} loading={submitting}>Update Group</Button>
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-6 border-t border-muted/30">
+              <Button type="button" variant="ghost" onClick={() => { setShowEdit(false); setFormError(''); }} disabled={submitting} className="w-full sm:w-auto">Cancel</Button>
+              <Button type="submit" variant="primary" loading={submitting} className="w-full sm:w-auto">Save Changes</Button>
             </div>
-          </div>
+          </form>
         </Modal>
       )}
 

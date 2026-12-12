@@ -27,6 +27,8 @@ import {
 } from '../utils/batchSync.js';
 import CoCurricularType from '../models/CoCurricularType.js';
 import { startSafeTransaction, commitSafeTransaction, abortSafeTransaction, getSessionOptions } from '../utils/safeTransaction.js';
+import { enqueueAndRunSync } from '../services/syncOutbox.js';
+import { pushEvent } from './sseController.js';
 
 export const getStudents = async (req, res, next) => {
   try {
@@ -157,9 +159,12 @@ export const createStudent = async (req, res, next) => {
 
     const activeBatch = await NodueBatch.findOne({ classId, status: 'active' }).session(session).lean();
     if (activeBatch) {
-      // Serialized on active session to prevent replica-set concurrent transaction errors
+      const deptIdStr = cls.departmentId?.toString();
+      const deptDoc = deptIdStr
+        ? await Department.findById(deptIdStr).select('name').session(session).lean()
+        : null;
       const hodAccount = await Faculty.findOne({
-        departmentId: cls.departmentId,
+        departmentId: deptIdStr,
         roleTags: { $in: ['hod', 'ao'] },
         isActive: true,
       }).select('name roleTags').session(session).lean();
@@ -167,7 +172,7 @@ export const createStudent = async (req, res, next) => {
         ? await Faculty.findById(cls.classTeacherId).select('name').session(session).lean()
         : null;
       const coCurricularItems = await CoCurricularType.find({
-        departmentId: cls.departmentId,
+        departmentId: deptIdStr,
         isActive: true,
       }).populate('coordinatorId', 'name').session(session).lean();
 
@@ -185,7 +190,7 @@ export const createStudent = async (req, res, next) => {
         studentSnapshot: {
           rollNo: student[0].rollNo,
           name: student[0].name,
-          departmentName: cls.departmentId?.name ?? null,
+          departmentName: deptDoc?.name ?? null,
         },
         facultySnapshot: snapshot,
         status: 'pending',
@@ -217,6 +222,16 @@ export const createStudent = async (req, res, next) => {
     }
     
     await commitSafeTransaction(session);
+
+    const studentDeptStr = (cls.departmentId?._id || cls.departmentId)?.toString() || null;
+    invalidateEntityCache('class', classId.toString(), studentDeptStr);
+    invalidateEntityCache('student', student[0]._id.toString());
+    if (activeBatch) {
+      invalidateEntityCache('batch', activeBatch._id.toString(), studentDeptStr);
+      pushEvent([student[0]._id.toString()], 'STUDENT_ADDED_TO_BATCH', {
+        batchId: activeBatch._id.toString(),
+      });
+    }
 
     logger.info('student_created', {
       timestamp: new Date().toISOString(),
@@ -355,6 +370,12 @@ export const updateStudent = async (req, res, next) => {
     const isClassChanged = classId && classId !== oldClassId?.toString();
     if (isClassChanged) {
        await syncClassChange(id, oldClassId, student.classId);
+    } else if (hasExplicitYear) {
+      await enqueueAndRunSync({
+        scope: 'student',
+        targetId: id,
+        reason: 'STUDENT_YEAR_UPDATED',
+      });
     }
 
     if (name !== undefined || rollNo !== undefined) {

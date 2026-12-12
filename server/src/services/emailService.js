@@ -1,8 +1,15 @@
+import mongoose from 'mongoose';
 import nodemailer from 'nodemailer';
 import logger from '../utils/logger.js';
 import EmailLog from '../models/EmailLog.js';
 import EmailQuota from '../models/EmailQuota.js';
-import brevoConfig from '../config/brevo.js';
+import EmailOutbox from '../models/EmailOutbox.js';
+import EmailProviderState from '../models/EmailProviderState.js';
+import brevoConfig, {
+  isPlaceholderSecret,
+  isPlaceholderEmail,
+  extractEnvSlotNumbers,
+} from '../config/brevo.js';
 import cache from '../config/cache.js';
 
 const DEFAULT_DAILY_LIMIT = 300;
@@ -10,8 +17,12 @@ const CONNECTIVITY_TIMEOUT_MS = 8000;
 const SEND_TIMEOUT_MS = 10000;
 const LAST_DIAG_CACHE_KEY = 'email:diag:last_snapshot';
 const LAST_DIAG_TTL_SEC = 300;
+const CIRCUIT_HARD_AUTH_COOLDOWN_MS = 15 * 60 * 1000;
+const CIRCUIT_TRANSIENT_COOLDOWN_MS = 60 * 1000;
+const CIRCUIT_TRANSIENT_THRESHOLD = 3;
+const OUTBOX_RETRY_BASE_MS = 15 * 1000;
 
-let _transporters = [];
+let _transporters = new Map();
 let _accounts = [];
 let _accountsSignature = '';
 
@@ -57,38 +68,62 @@ const readQuotaCount = (usage, key) => {
 
 const discoverSmtpAccounts = () => {
   const accounts = [];
+  const seenSmtpKeys = new Set();
+  const slots = extractEnvSlotNumbers(/^SMTP_USER(?:_(\d+))?$/);
 
-  if (process.env.SMTP_USER && process.env.SMTP_PASS) {
-    accounts.push({
-      user: process.env.SMTP_USER.trim(),
-      pass: process.env.SMTP_PASS,
-      host: process.env.SMTP_HOST || 'smtp.gmail.com',
-      port: parseInt(process.env.SMTP_PORT, 10) || 587,
-      from: process.env.SMTP_FROM || `No-Due Portal <${process.env.SMTP_USER.trim()}>`,
-    });
-  }
+  for (const slot of slots) {
+    const rawUser = slot === 1 ? process.env.SMTP_USER : process.env[`SMTP_USER_${slot}`];
+    const pass = slot === 1 ? process.env.SMTP_PASS : process.env[`SMTP_PASS_${slot}`];
+    const user = rawUser?.trim();
+    if (!user || !pass || isPlaceholderSecret(pass) || isPlaceholderEmail(user)) {
+      continue;
+    }
 
-  let i = 2;
-  while (process.env[`SMTP_USER_${i}`] && process.env[`SMTP_PASS_${i}`]) {
-    const user = process.env[`SMTP_USER_${i}`].trim();
+    const host =
+      (slot === 1 ? process.env.SMTP_HOST : process.env[`SMTP_HOST_${slot}`] || process.env.SMTP_HOST) ||
+      'smtp.gmail.com';
+    const port =
+      Number.parseInt(
+        slot === 1
+          ? process.env.SMTP_PORT
+          : process.env[`SMTP_PORT_${slot}`] || process.env.SMTP_PORT,
+        10
+      ) || 587;
+
+    const dedupeKey = `${host.trim().toLowerCase()}:${port}:${user.toLowerCase()}`;
+    if (seenSmtpKeys.has(dedupeKey)) {
+      logger.warn('Duplicate SMTP account detected and skipped', { slot, host, port });
+      continue;
+    }
+    seenSmtpKeys.add(dedupeKey);
+
+    const from =
+      (slot === 1
+        ? process.env.SMTP_FROM || `No-Due Portal <${user}>`
+        : process.env[`SMTP_FROM_${slot}`] || process.env.SMTP_FROM || `No-Due Failover ${slot} <${user}>`);
+
     accounts.push({
+      slot,
+      id: `smtp_${slot}`,
+      accountIndex: slot - 1,
       user,
-      pass: process.env[`SMTP_PASS_${i}`],
-      host: process.env[`SMTP_HOST_${i}`] || process.env.SMTP_HOST || 'smtp.gmail.com',
-      port: parseInt(process.env[`SMTP_PORT_${i}`], 10) || parseInt(process.env.SMTP_PORT, 10) || 587,
-      from: process.env[`SMTP_FROM_${i}`] || process.env.SMTP_FROM || `No-Due Failover ${i} <${user}>`,
+      pass,
+      host: host.trim(),
+      port,
+      from,
     });
-    i++;
   }
 
-  const signature = JSON.stringify(accounts.map((a) => `${a.user}:${a.host}:${a.port}:${a.pass}`));
+  const signature = JSON.stringify(
+    accounts.map((a) => `${a.slot}:${a.user}:${a.host}:${a.port}:${a.pass}`)
+  );
   if (signature !== _accountsSignature) {
     _transporters.forEach((t) => {
       if (t && typeof t.close === 'function') {
         try { t.close(); } catch { /* ignore close error */ }
       }
     });
-    _transporters = [];
+    _transporters = new Map();
     _accountsSignature = signature;
   }
 
@@ -96,41 +131,232 @@ const discoverSmtpAccounts = () => {
   return accounts;
 };
 
-const getTransporter = (index) => {
-  if (!_transporters[index]) {
-    const acc = _accounts[index];
+const getTransporter = (slot) => {
+  if (!_transporters.has(slot)) {
+    const acc = _accounts.find((a) => a.slot === slot);
     if (!acc) return null;
 
-    _transporters[index] = nodemailer.createTransport({
-      host: acc.host,
-      port: acc.port,
-      secure: acc.port === 465,
-      pool: true,
-      maxConnections: 5,
-      connectionTimeout: CONNECTIVITY_TIMEOUT_MS,
-      greetingTimeout: CONNECTIVITY_TIMEOUT_MS,
-      socketTimeout: SEND_TIMEOUT_MS,
-      auth: {
-        user: acc.user,
-        pass: acc.pass,
-      },
-      tls: {
-        rejectUnauthorized: false,
-      },
-    });
+    _transporters.set(
+      slot,
+      nodemailer.createTransport({
+        host: acc.host,
+        port: acc.port,
+        secure: acc.port === 465,
+        pool: true,
+        maxConnections: 5,
+        connectionTimeout: CONNECTIVITY_TIMEOUT_MS,
+        greetingTimeout: CONNECTIVITY_TIMEOUT_MS,
+        socketTimeout: SEND_TIMEOUT_MS,
+        auth: {
+          user: acc.user,
+          pass: acc.pass,
+        },
+        tls: {
+          rejectUnauthorized: false,
+        },
+      })
+    );
   }
-  return _transporters[index];
+  return _transporters.get(slot);
 };
 
 const getTodayKey = () => new Date().toISOString().split('T')[0];
 
+const isDbConnected = () => mongoose.connection.readyState === 1;
+
 const getOrCreateTodayQuota = async () => {
   const today = getTodayKey();
-  return EmailQuota.findOneAndUpdate(
-    { date: today },
-    { $setOnInsert: { usage: {} } },
-    { upsert: true, returnDocument: 'after', lean: true }
+  try {
+    return await EmailQuota.findOneAndUpdate(
+      { date: today },
+      { $setOnInsert: { usage: {} } },
+      { upsert: true, returnDocument: 'after', lean: true }
+    );
+  } catch (err) {
+    if (err?.code === 11000) {
+      return EmailQuota.findOne({ date: today }).lean();
+    }
+    throw err;
+  }
+};
+
+const reserveQuotaSlot = async (accountIndex, limit) => {
+  if (!isDbConnected()) return true;
+  try {
+    await getOrCreateTodayQuota();
+    const today = getTodayKey();
+    const key = `usage.${accountIndex}`;
+    const updated = await EmailQuota.findOneAndUpdate(
+      {
+        date: today,
+        $or: [{ [key]: { $exists: false } }, { [key]: { $lt: limit } }],
+      },
+      {
+        $inc: { [key]: 1 },
+        $set: { lastUpdated: new Date() },
+      },
+      { returnDocument: 'after', lean: true }
+    );
+    return Boolean(updated);
+  } catch (err) {
+    logger.warn('Atomic quota reservation failed, failing open for delivery:', {
+      accountIndex,
+      error: err.message,
+    });
+    return true;
+  }
+};
+
+const releaseQuotaSlot = async (accountIndex) => {
+  if (!isDbConnected()) return;
+  try {
+    const today = getTodayKey();
+    const key = `usage.${accountIndex}`;
+    await EmailQuota.findOneAndUpdate(
+      { date: today, [key]: { $gt: 0 } },
+      {
+        $inc: { [key]: -1 },
+        $set: { lastUpdated: new Date() },
+      },
+      { returnDocument: 'after', lean: true }
+    );
+  } catch (err) {
+    logger.warn('Failed to release reserved email quota slot:', {
+      accountIndex,
+      error: err.message,
+    });
+  }
+};
+
+export const isHardAuthError = (code, message) => {
+  const text = `${code || ''} ${message || ''}`.toLowerCase();
+  return (
+    text.includes('http_401') ||
+    text.includes('http_403') ||
+    text.includes('unauthorized') ||
+    text.includes('api key is not enabled') ||
+    text.includes('key not found') ||
+    text.includes('eauth') ||
+    text.includes('535') ||
+    text.includes('invalid login') ||
+    text.includes('authentication failed')
   );
+};
+
+const recordProviderSuccess = async ({ accountId, provider, latencyMs, meta = {} }) => {
+  if (!isDbConnected() || !accountId) return;
+  try {
+    const setFields = {
+      provider,
+      circuitState: 'CLOSED',
+      consecutiveFailures: 0,
+      openUntil: null,
+      lastStatus: 'connected',
+      lastCheckedAt: new Date(),
+      lastLatencyMs: latencyMs ?? null,
+      lastErrorCode: null,
+      lastErrorMessage: null,
+    };
+    if (meta.plan !== undefined) setFields.plan = meta.plan;
+    if (meta.credits !== undefined) setFields.credits = meta.credits;
+    if (meta.user !== undefined) setFields.user = meta.user;
+
+    await EmailProviderState.findOneAndUpdate(
+      { accountId },
+      { $set: setFields },
+      { upsert: true, returnDocument: 'after', lean: true }
+    );
+  } catch (err) {
+    logger.warn('Failed to persist EmailProviderState success:', {
+      accountId,
+      error: err.message,
+    });
+  }
+};
+
+const recordProviderFailure = async ({ accountId, provider, code, message, latencyMs, user }) => {
+  if (!isDbConnected() || !accountId) return;
+  try {
+    const existing = await EmailProviderState.findOne({ accountId }).lean();
+    const nextFailures = (existing?.consecutiveFailures || 0) + 1;
+    const hardAuth = isHardAuthError(code, message);
+    const shouldTrip =
+      hardAuth || nextFailures >= CIRCUIT_TRANSIENT_THRESHOLD || existing?.circuitState === 'HALF_OPEN';
+    const cooldownMs = hardAuth ? CIRCUIT_HARD_AUTH_COOLDOWN_MS : CIRCUIT_TRANSIENT_COOLDOWN_MS;
+    const circuitState = shouldTrip ? 'OPEN' : 'CLOSED';
+    const openUntil = shouldTrip ? new Date(Date.now() + cooldownMs) : null;
+
+    const setFields = {
+      provider,
+      circuitState,
+      consecutiveFailures: nextFailures,
+      openUntil,
+      lastStatus: 'error',
+      lastCheckedAt: new Date(),
+      lastLatencyMs: latencyMs ?? null,
+      lastErrorCode: code || null,
+      lastErrorMessage: message || null,
+    };
+    if (user !== undefined) setFields.user = user;
+
+    await EmailProviderState.findOneAndUpdate(
+      { accountId },
+      { $set: setFields },
+      { upsert: true, returnDocument: 'after', lean: true }
+    );
+
+    if (shouldTrip) {
+      logger.warn('Email provider circuit breaker tripped OPEN', {
+        action: 'email_circuit_open',
+        resource_id: accountId,
+        provider,
+        hardAuth,
+        consecutiveFailures: nextFailures,
+        openUntil: openUntil.toISOString(),
+        error_code: code || 'PROVIDER_ERROR',
+      });
+    }
+  } catch (err) {
+    logger.warn('Failed to persist EmailProviderState failure:', {
+      accountId,
+      error: err.message,
+    });
+  }
+};
+
+const resolveEffectiveCircuitState = (doc, nowMs = Date.now()) => {
+  if (!doc) return 'CLOSED';
+  if (doc.circuitState === 'OPEN') {
+    const openUntilMs = doc.openUntil ? new Date(doc.openUntil).getTime() : 0;
+    if (openUntilMs <= nowMs) return 'HALF_OPEN';
+    return 'OPEN';
+  }
+  return doc.circuitState || 'CLOSED';
+};
+
+export const getProviderStatesMap = async () => {
+  if (!isDbConnected()) return {};
+  try {
+    const activeIds = [
+      ...brevoConfig.accounts.map((a) => `brevo_${a.slot || 1}`),
+      ...discoverSmtpAccounts().map((a) => `smtp_${a.slot || 1}`),
+    ];
+    if (activeIds.length === 0) return {};
+
+    const docs = await EmailProviderState.find({ accountId: { $in: activeIds } }).lean();
+    const nowMs = Date.now();
+    const map = {};
+    for (const doc of docs) {
+      map[doc.accountId] = {
+        ...doc,
+        effectiveCircuitState: resolveEffectiveCircuitState(doc, nowMs),
+      };
+    }
+    return map;
+  } catch (err) {
+    logger.warn('Failed to read EmailProviderState map:', { error: err.message });
+    return {};
+  }
 };
 
 /**
@@ -144,16 +370,17 @@ export const getConfiguredAccountsStatus = (quotaUsage = {}) => {
 
   const list = [];
 
-  brevoAccounts.forEach((acc, i) => {
-    const accountIndex = -(i + 1);
+  brevoAccounts.forEach((acc) => {
+    const slot = acc.slot || 1;
+    const accountIndex = -slot;
     const sent = readQuotaCount(quotaUsage, accountIndex);
     list.push({
-      id: `brevo_${i + 1}`,
+      id: `brevo_${slot}`,
       index: accountIndex,
       accountIndex,
       priority: list.length + 1,
       provider: 'BREVO_API',
-      label: `Brevo API ${i + 1}`,
+      label: `Brevo API ${slot}`,
       user: maskEmail(acc.sender?.email),
       senderName: acc.sender?.name || 'No-Due Portal',
       sent,
@@ -163,15 +390,17 @@ export const getConfiguredAccountsStatus = (quotaUsage = {}) => {
     });
   });
 
-  smtpAccounts.forEach((acc, i) => {
-    const sent = readQuotaCount(quotaUsage, i);
+  smtpAccounts.forEach((acc) => {
+    const slot = acc.slot || 1;
+    const accountIndex = slot - 1;
+    const sent = readQuotaCount(quotaUsage, accountIndex);
     list.push({
-      id: `smtp_${i + 1}`,
-      index: i,
-      accountIndex: i,
+      id: `smtp_${slot}`,
+      index: accountIndex,
+      accountIndex,
       priority: list.length + 1,
       provider: 'SMTP',
-      label: `SMTP Account ${i + 1}`,
+      label: `SMTP Account ${slot}`,
       user: maskEmail(acc.user),
       host: acc.host,
       port: acc.port,
@@ -196,11 +425,11 @@ const safeParseJson = async (response) => {
   }
 };
 
-const sendViaBrevo = async (mailOptions, accountIndex = 0) => {
+const sendViaBrevo = async (mailOptions, slot = 1) => {
   const accounts = brevoConfig.accounts;
-  const account = accounts[accountIndex];
+  const account = accounts.find((a) => (a.slot || 1) === slot);
   if (!account) {
-    throw new Error(`No Brevo API configuration found for account index ${accountIndex}`);
+    throw new Error(`No Brevo API configuration found for account slot ${slot}`);
   }
 
   const controller = new AbortController();
@@ -250,22 +479,6 @@ const writeEmailLog = async (logData) => {
   } catch (err) {
     logger.error('Failed to write email log to database:', { error: err.message });
   }
-
-  if (logData.status === 'success') {
-    const today = getTodayKey();
-    try {
-      await EmailQuota.findOneAndUpdate(
-        { date: today },
-        {
-          $inc: { [`usage.${logData.accountIndex}`]: 1 },
-          $set: { lastUpdated: new Date() },
-        },
-        { upsert: true }
-      );
-    } catch (err) {
-      logger.error('Failed to update email quota:', { error: err.message });
-    }
-  }
 };
 
 const verifyWithTimeout = (transporter, timeoutMs = CONNECTIVITY_TIMEOUT_MS) =>
@@ -288,10 +501,11 @@ const verifyWithTimeout = (transporter, timeoutMs = CONNECTIVITY_TIMEOUT_MS) =>
       });
   });
 
-const checkBrevoAccount = async (account, i) => {
+const checkBrevoAccount = async (account) => {
   const startedAt = Date.now();
-  const id = `brevo_${i + 1}`;
-  const label = `Brevo API ${i + 1}`;
+  const slot = account.slot || 1;
+  const id = `brevo_${slot}`;
+  const label = `Brevo API ${slot}`;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), CONNECTIVITY_TIMEOUT_MS);
 
@@ -308,7 +522,7 @@ const checkBrevoAccount = async (account, i) => {
       return {
         id,
         index: id,
-        accountIndex: -(i + 1),
+        accountIndex: -slot,
         label,
         provider: 'BREVO_API',
         type: 'BREVO_API',
@@ -324,7 +538,7 @@ const checkBrevoAccount = async (account, i) => {
     return {
       id,
       index: id,
-      accountIndex: -(i + 1),
+      accountIndex: -slot,
       label,
       provider: 'BREVO_API',
       type: 'BREVO_API',
@@ -341,7 +555,7 @@ const checkBrevoAccount = async (account, i) => {
     return {
       id,
       index: id,
-      accountIndex: -(i + 1),
+      accountIndex: -slot,
       label,
       provider: 'BREVO_API',
       type: 'BREVO_API',
@@ -359,17 +573,18 @@ const checkBrevoAccount = async (account, i) => {
   }
 };
 
-const checkSmtpAccount = async (acc, i) => {
+const checkSmtpAccount = async (acc) => {
   const startedAt = Date.now();
-  const id = `smtp_${i + 1}`;
-  const label = `SMTP Account ${i + 1}`;
-  const transporter = getTransporter(i);
+  const slot = acc.slot || 1;
+  const id = `smtp_${slot}`;
+  const label = `SMTP Account ${slot}`;
+  const transporter = getTransporter(slot);
 
   if (!transporter) {
     return {
       id,
-      index: i,
-      accountIndex: i,
+      index: slot - 1,
+      accountIndex: slot - 1,
       label,
       provider: 'SMTP',
       type: 'SMTP',
@@ -388,8 +603,8 @@ const checkSmtpAccount = async (acc, i) => {
     await verifyWithTimeout(transporter, CONNECTIVITY_TIMEOUT_MS);
     return {
       id,
-      index: i,
-      accountIndex: i,
+      index: slot - 1,
+      accountIndex: slot - 1,
       label,
       provider: 'SMTP',
       type: 'SMTP',
@@ -403,8 +618,8 @@ const checkSmtpAccount = async (acc, i) => {
   } catch (err) {
     return {
       id,
-      index: i,
-      accountIndex: i,
+      index: slot - 1,
+      accountIndex: slot - 1,
       label,
       provider: 'SMTP',
       type: 'SMTP',
@@ -429,39 +644,144 @@ export const testConnection = async ({ accountId } = {}) => {
   const smtpAccounts = discoverSmtpAccounts();
   const tasks = [];
 
-  brevoAccounts.forEach((account, i) => {
-    const id = `brevo_${i + 1}`;
+  brevoAccounts.forEach((account) => {
+    const id = `brevo_${account.slot || 1}`;
     if (!accountId || accountId === id) {
-      tasks.push(checkBrevoAccount(account, i));
+      tasks.push(checkBrevoAccount(account));
     }
   });
 
-  smtpAccounts.forEach((acc, i) => {
-    const id = `smtp_${i + 1}`;
+  smtpAccounts.forEach((acc) => {
+    const id = `smtp_${acc.slot || 1}`;
     if (!accountId || accountId === id) {
-      tasks.push(checkSmtpAccount(acc, i));
+      tasks.push(checkSmtpAccount(acc));
     }
   });
 
   const results = await Promise.all(tasks);
   const testedAt = new Date().toISOString();
 
+  await Promise.all(
+    results.map((item) =>
+      item.status === 'connected'
+        ? recordProviderSuccess({
+            accountId: item.id,
+            provider: item.provider,
+            latencyMs: item.latencyMs,
+            meta: {
+              plan: item.plan ?? null,
+              credits: item.credits ?? null,
+              user: item.user ?? null,
+            },
+          })
+        : recordProviderFailure({
+            accountId: item.id,
+            provider: item.provider,
+            code: item.code,
+            message: item.error,
+            latencyMs: item.latencyMs,
+            user: item.user ?? null,
+          })
+    )
+  );
+
   if (!accountId) {
     cache.set(LAST_DIAG_CACHE_KEY, { testedAt, results }, LAST_DIAG_TTL_SEC);
   } else if (results.length === 1) {
     const existing = cache.get(LAST_DIAG_CACHE_KEY);
+    const updatedMap = new Map();
     if (existing && Array.isArray(existing.results)) {
-      const updated = existing.results.map((item) =>
-        item.id === accountId ? results[0] : item
-      );
-      cache.set(LAST_DIAG_CACHE_KEY, { testedAt, results: updated }, LAST_DIAG_TTL_SEC);
+      for (const item of existing.results) {
+        if (item?.id) updatedMap.set(item.id, item);
+      }
     }
+    updatedMap.set(accountId, results[0]);
+    cache.set(
+      LAST_DIAG_CACHE_KEY,
+      { testedAt, results: Array.from(updatedMap.values()) },
+      LAST_DIAG_TTL_SEC
+    );
   }
 
   return results;
 };
 
-export const getLastConnectivitySnapshot = () => cache.get(LAST_DIAG_CACHE_KEY) || null;
+export const getLastConnectivitySnapshot = () => {
+  const cached = cache.get(LAST_DIAG_CACHE_KEY);
+  if (!cached || !Array.isArray(cached.results)) return null;
+
+  const activeIds = new Set([
+    ...brevoConfig.accounts.map((a) => `brevo_${a.slot || 1}`),
+    ...discoverSmtpAccounts().map((a) => `smtp_${a.slot || 1}`),
+  ]);
+
+  const seen = new Set();
+  const filtered = [];
+  for (const item of cached.results) {
+    if (!item?.id || !activeIds.has(item.id) || seen.has(item.id)) continue;
+    seen.add(item.id);
+    filtered.push(item);
+  }
+
+  if (filtered.length === 0) return null;
+  return {
+    testedAt: cached.testedAt,
+    results: filtered,
+  };
+};
+
+export const getEffectiveConnectivitySnapshot = async () => {
+  const memSnapshot = getLastConnectivitySnapshot();
+  const statesMap = await getProviderStatesMap();
+  const stateValues = Object.values(statesMap);
+
+  if (memSnapshot) {
+    return {
+      testedAt: memSnapshot.testedAt,
+      results: memSnapshot.results.map((item) => {
+        const persisted = statesMap[item.id];
+        return persisted
+          ? {
+              ...item,
+              circuitState: persisted.effectiveCircuitState,
+              openUntil: persisted.openUntil,
+              consecutiveFailures: persisted.consecutiveFailures,
+            }
+          : item;
+      }),
+    };
+  }
+
+  const testedStates = stateValues.filter((s) => s.lastCheckedAt && s.lastStatus !== 'untested');
+  if (testedStates.length === 0) return null;
+
+  let latestCheckedAt = 0;
+  const results = testedStates.map((s) => {
+    const checkedMs = new Date(s.lastCheckedAt).getTime();
+    if (checkedMs > latestCheckedAt) latestCheckedAt = checkedMs;
+    return {
+      id: s.accountId,
+      provider: s.provider,
+      type: s.provider,
+      user: s.user || null,
+      status: s.lastStatus,
+      latencyMs: s.lastLatencyMs,
+      code: s.lastErrorCode || undefined,
+      error: s.lastErrorMessage || undefined,
+      plan: s.plan ?? null,
+      credits: s.credits ?? null,
+      checkedAt: new Date(s.lastCheckedAt).toISOString(),
+      circuitState: s.effectiveCircuitState,
+      openUntil: s.openUntil,
+      consecutiveFailures: s.consecutiveFailures,
+    };
+  });
+
+  return {
+    testedAt: new Date(latestCheckedAt).toISOString(),
+    results,
+  };
+};
 
 const getEligibleAccountIndices = async () => {
   const brevoAccounts = brevoConfig.accounts;
@@ -479,16 +799,17 @@ const getEligibleAccountIndices = async () => {
   }
 
   const eligibleBrevo = [];
-  for (let i = 0; i < brevoAccounts.length; i++) {
-    const key = (-(i + 1)).toString();
-    const sent = readQuotaCount(quota?.usage, key);
-    if (sent < brevoLimit) eligibleBrevo.push(i);
+  for (const acc of brevoAccounts) {
+    const slot = acc.slot || 1;
+    const sent = readQuotaCount(quota?.usage, (-slot).toString());
+    if (sent < brevoLimit) eligibleBrevo.push(slot);
   }
 
   const eligibleSmtp = [];
-  for (let i = 0; i < smtpAccounts.length; i++) {
-    const sent = readQuotaCount(quota?.usage, i.toString());
-    if (sent < smtpLimit) eligibleSmtp.push(i);
+  for (const acc of smtpAccounts) {
+    const slot = acc.slot || 1;
+    const sent = readQuotaCount(quota?.usage, (slot - 1).toString());
+    if (sent < smtpLimit) eligibleSmtp.push(slot);
   }
 
   return {
@@ -498,106 +819,203 @@ const getEligibleAccountIndices = async () => {
   };
 };
 
-const attemptBrevoDelivery = async (brevoIdx, { to, subject, html, role, triggeredBy }) => {
-  const accountIndex = -(brevoIdx + 1);
+const attemptBrevoDelivery = async (brevoSlot, { to, subject, html, role, triggeredBy }) => {
+  const accountIndex = -brevoSlot;
+  const accountId = `brevo_${brevoSlot}`;
   const accountLabel = formatAccountLabel(accountIndex, 'BREVO_API');
   const recipientStr = Array.isArray(to) ? to.map((t) => t.email || t).join(', ') : to;
-  const startedAt = Date.now();
+  const limit = getBrevoLimit();
 
+  const reserved = await reserveQuotaSlot(accountIndex, limit);
+  if (!reserved) {
+    const quotaErr = new Error(`Daily quota limit (${limit}) reached for ${accountLabel}`);
+    quotaErr.code = 'EMAIL_QUOTA_EXHAUSTED';
+    return { ok: false, quotaSkipped: true, accountId, provider: 'BREVO_API', latencyMs: 0, error: quotaErr };
+  }
+
+  const startedAt = Date.now();
   try {
-    const result = await sendViaBrevo({ to, subject, html }, brevoIdx);
+    const result = await sendViaBrevo({ to, subject, html }, brevoSlot);
     const latencyMs = Date.now() - startedAt;
-    await writeEmailLog({
-      recipient: recipientStr,
-      subject,
-      role,
-      status: 'success',
-      accountIndex,
-      provider: 'BREVO_API',
-      accountLabel,
-      latencyMs,
-      triggeredBy,
-    });
-    return { ok: true, accountId: `brevo_${brevoIdx + 1}`, provider: 'BREVO_API', messageId: result.messageId, latencyMs };
+    await Promise.all([
+      writeEmailLog({
+        recipient: recipientStr,
+        subject,
+        role,
+        status: 'success',
+        accountIndex,
+        provider: 'BREVO_API',
+        accountLabel,
+        latencyMs,
+        triggeredBy,
+      }),
+      recordProviderSuccess({ accountId, provider: 'BREVO_API', latencyMs }),
+    ]);
+    return { ok: true, accountId, provider: 'BREVO_API', messageId: result.messageId, latencyMs };
   } catch (error) {
     const latencyMs = Date.now() - startedAt;
-    logger.error(`Brevo API failed for account ${brevoIdx + 1}: ${error.message}`);
-    await writeEmailLog({
-      recipient: recipientStr,
-      subject,
-      role,
-      status: 'failure',
-      accountIndex,
-      provider: 'BREVO_API',
-      accountLabel,
-      latencyMs,
-      triggeredBy,
-      error: {
-        message: error.message,
+    logger.error(`Brevo API failed for account ${brevoSlot}: ${error.message}`);
+    await Promise.all([
+      releaseQuotaSlot(accountIndex),
+      writeEmailLog({
+        recipient: recipientStr,
+        subject,
+        role,
+        status: 'failure',
+        accountIndex,
+        provider: 'BREVO_API',
+        accountLabel,
+        latencyMs,
+        triggeredBy,
+        error: {
+          message: error.message,
+          code: error.code || 'BREVO_ERROR',
+        },
+      }),
+      recordProviderFailure({
+        accountId,
+        provider: 'BREVO_API',
         code: error.code || 'BREVO_ERROR',
-      },
-    });
-    return { ok: false, accountId: `brevo_${brevoIdx + 1}`, provider: 'BREVO_API', latencyMs, error };
+        message: error.message,
+        latencyMs,
+      }),
+    ]);
+    return { ok: false, accountId, provider: 'BREVO_API', latencyMs, error };
   }
 };
 
-const attemptSmtpDelivery = async (smtpIdx, { to, subject, html, role, triggeredBy }) => {
-  const acc = _accounts[smtpIdx];
-  const transporter = getTransporter(smtpIdx);
-  const accountLabel = formatAccountLabel(smtpIdx, 'SMTP');
+const attemptSmtpDelivery = async (smtpSlot, { to, subject, html, role, triggeredBy }) => {
+  const accountIndex = smtpSlot - 1;
+  const accountId = `smtp_${smtpSlot}`;
+  const acc = _accounts.find((a) => a.slot === smtpSlot);
+  const transporter = getTransporter(smtpSlot);
+  const accountLabel = formatAccountLabel(accountIndex, 'SMTP');
   const recipientStr = Array.isArray(to) ? to.join(', ') : to;
-  const startedAt = Date.now();
+  const limit = getSmtpLimit();
 
   if (!acc || !transporter) {
     const err = new Error('SMTP transporter unavailable');
     err.code = 'TRANSPORTER_MISSING';
-    return { ok: false, accountId: `smtp_${smtpIdx + 1}`, provider: 'SMTP', latencyMs: 0, error: err };
+    return { ok: false, accountId, provider: 'SMTP', latencyMs: 0, error: err };
   }
 
+  const reserved = await reserveQuotaSlot(accountIndex, limit);
+  if (!reserved) {
+    const quotaErr = new Error(`Daily quota limit (${limit}) reached for ${accountLabel}`);
+    quotaErr.code = 'EMAIL_QUOTA_EXHAUSTED';
+    return { ok: false, quotaSkipped: true, accountId, provider: 'SMTP', latencyMs: 0, error: quotaErr };
+  }
+
+  const startedAt = Date.now();
   try {
     const info = await transporter.sendMail({ from: acc.from, to, subject, html });
     const latencyMs = Date.now() - startedAt;
-    await writeEmailLog({
-      recipient: recipientStr,
-      subject,
-      role,
-      status: 'success',
-      accountIndex: smtpIdx,
-      provider: 'SMTP',
-      accountLabel,
-      latencyMs,
-      triggeredBy,
-    });
-    return { ok: true, accountId: `smtp_${smtpIdx + 1}`, provider: 'SMTP', messageId: info?.messageId || null, latencyMs };
+    await Promise.all([
+      writeEmailLog({
+        recipient: recipientStr,
+        subject,
+        role,
+        status: 'success',
+        accountIndex,
+        provider: 'SMTP',
+        accountLabel,
+        latencyMs,
+        triggeredBy,
+      }),
+      recordProviderSuccess({ accountId, provider: 'SMTP', latencyMs }),
+    ]);
+    return { ok: true, accountId, provider: 'SMTP', messageId: info?.messageId || null, latencyMs };
   } catch (error) {
     const latencyMs = Date.now() - startedAt;
-    logger.error(`Failed to send email to ${recipientStr} using SMTP Account ${smtpIdx + 1}:`, {
+    logger.error(`Failed to send email to ${recipientStr} using SMTP Account ${smtpSlot}:`, {
       error: error.message,
       code: error.code,
     });
-    await writeEmailLog({
-      recipient: recipientStr,
-      subject,
-      role,
-      status: 'failure',
-      accountIndex: smtpIdx,
-      provider: 'SMTP',
-      accountLabel,
-      latencyMs,
-      triggeredBy,
-      error: {
-        message: error.message,
+    await Promise.all([
+      releaseQuotaSlot(accountIndex),
+      writeEmailLog({
+        recipient: recipientStr,
+        subject,
+        role,
+        status: 'failure',
+        accountIndex,
+        provider: 'SMTP',
+        accountLabel,
+        latencyMs,
+        triggeredBy,
+        error: {
+          message: error.message,
+          code: error.code || 'SMTP_ERROR',
+          ...(process.env.NODE_ENV === 'development' ? { stack: error.stack } : {}),
+        },
+      }),
+      recordProviderFailure({
+        accountId,
+        provider: 'SMTP',
         code: error.code || 'SMTP_ERROR',
-        ...(process.env.NODE_ENV === 'development' ? { stack: error.stack } : {}),
-      },
-    });
-    return { ok: false, accountId: `smtp_${smtpIdx + 1}`, provider: 'SMTP', latencyMs, error };
+        message: error.message,
+        latencyMs,
+      }),
+    ]);
+    return { ok: false, accountId, provider: 'SMTP', latencyMs, error };
   }
 };
 
-export const sendMail = async ({ to, subject, html, role = 'system', triggeredBy = 'SYSTEM' }) => {
-  const { eligibleBrevo, eligibleSmtp, hasConfiguredAccounts } = await getEligibleAccountIndices();
+export const deliverDirect = async ({
+  to,
+  subject,
+  html,
+  role = 'system',
+  triggeredBy = 'SYSTEM',
+  accountId = null,
+}) => {
+  const brevoAccounts = brevoConfig.accounts;
+  const smtpAccounts = discoverSmtpAccounts();
   const recipientStr = Array.isArray(to) ? to.map((t) => t.email || t).join(', ') : to;
+
+  if (accountId) {
+    if (accountId.startsWith('brevo_')) {
+      const slot = parseInt(accountId.replace('brevo_', ''), 10);
+      if (!Number.isInteger(slot) || !brevoAccounts.some((a) => (a.slot || 1) === slot)) {
+        return { ok: false, retryable: false, code: 'ACCOUNT_NOT_FOUND', error: `Account ${accountId} is not configured` };
+      }
+      const attempt = await attemptBrevoDelivery(slot, { to, subject, html, role, triggeredBy });
+      return attempt.ok
+        ? attempt
+        : {
+            ok: false,
+            retryable: true,
+            accountId: attempt.accountId,
+            provider: attempt.provider,
+            latencyMs: attempt.latencyMs,
+            code: attempt.error?.code || 'BREVO_ERROR',
+            error: attempt.error?.message || 'Brevo delivery failed',
+          };
+    }
+
+    if (accountId.startsWith('smtp_')) {
+      const slot = parseInt(accountId.replace('smtp_', ''), 10);
+      if (!Number.isInteger(slot) || !smtpAccounts.some((a) => (a.slot || 1) === slot)) {
+        return { ok: false, retryable: false, code: 'ACCOUNT_NOT_FOUND', error: `Account ${accountId} is not configured` };
+      }
+      const attempt = await attemptSmtpDelivery(slot, { to, subject, html, role, triggeredBy });
+      return attempt.ok
+        ? attempt
+        : {
+            ok: false,
+            retryable: true,
+            accountId: attempt.accountId,
+            provider: attempt.provider,
+            latencyMs: attempt.latencyMs,
+            code: attempt.error?.code || 'SMTP_ERROR',
+            error: attempt.error?.message || 'SMTP delivery failed',
+          };
+    }
+
+    return { ok: false, retryable: false, code: 'INVALID_ACCOUNT_ID', error: `Unknown account identifier: ${accountId}` };
+  }
+
+  const { eligibleBrevo, eligibleSmtp, hasConfiguredAccounts } = await getEligibleAccountIndices();
 
   if (!hasConfiguredAccounts) {
     logger.error('Email aborted: No Brevo API or SMTP accounts configured.');
@@ -615,7 +1033,12 @@ export const sendMail = async ({ to, subject, html, role = 'system', triggeredBy
         code: 'EMAIL_NO_ACCOUNTS',
       },
     });
-    return false;
+    return {
+      ok: false,
+      retryable: false,
+      code: 'EMAIL_NO_ACCOUNTS',
+      error: 'No email providers configured (missing BREVO_API_KEY and SMTP_USER)',
+    };
   }
 
   if (eligibleBrevo.length === 0 && eligibleSmtp.length === 0) {
@@ -634,28 +1057,199 @@ export const sendMail = async ({ to, subject, html, role = 'system', triggeredBy
         code: 'EMAIL_QUOTA_EXHAUSTED',
       },
     });
-    return false;
+    return {
+      ok: false,
+      retryable: true,
+      code: 'EMAIL_QUOTA_EXHAUSTED',
+      error: 'Daily sending quota exhausted across all configured accounts',
+    };
   }
 
-  for (const brevoIdx of eligibleBrevo) {
-    const attempt = await attemptBrevoDelivery(brevoIdx, { to, subject, html, role, triggeredBy });
-    if (attempt.ok) return true;
+  const stateMap = await getProviderStatesMap();
+  const candidates = [
+    ...eligibleBrevo.map((slot) => ({ type: 'BREVO_API', slot, id: `brevo_${slot}` })),
+    ...eligibleSmtp.map((slot) => ({ type: 'SMTP', slot, id: `smtp_${slot}` })),
+  ];
+
+  const activeCandidates = [];
+  const openCandidates = [];
+  for (const cand of candidates) {
+    const state = stateMap[cand.id];
+    const effectiveState = state?.effectiveCircuitState || 'CLOSED';
+    if (effectiveState === 'OPEN') {
+      openCandidates.push({ ...cand, openUntilMs: state?.openUntil ? new Date(state.openUntil).getTime() : Infinity });
+    } else {
+      activeCandidates.push(cand);
+    }
   }
 
-  for (const smtpIdx of eligibleSmtp) {
-    const attempt = await attemptSmtpDelivery(smtpIdx, { to, subject, html, role, triggeredBy });
-    if (attempt.ok) return true;
+  // Total-outage safety valve: if all quota-eligible providers are OPEN, probe the soonest-to-recover 1 candidate
+  let dispatchQueue = activeCandidates;
+  if (dispatchQueue.length === 0 && openCandidates.length > 0) {
+    openCandidates.sort((a, b) => a.openUntilMs - b.openUntilMs);
+    const probeCandidate = openCandidates[0];
+    logger.warn('All email providers have OPEN circuits; probing earliest cooldown candidate as HALF_OPEN', {
+      action: 'email_circuit_half_open_probe',
+      resource_id: probeCandidate.id,
+      openCount: openCandidates.length,
+    });
+    dispatchQueue = [probeCandidate];
   }
 
-  return false;
+  let attemptsMade = 0;
+  let quotaSkipped = 0;
+  let lastAttempt = null;
+
+  for (const cand of dispatchQueue) {
+    const attempt =
+      cand.type === 'BREVO_API'
+        ? await attemptBrevoDelivery(cand.slot, { to, subject, html, role, triggeredBy })
+        : await attemptSmtpDelivery(cand.slot, { to, subject, html, role, triggeredBy });
+
+    if (attempt.ok) return attempt;
+    if (attempt.quotaSkipped) {
+      quotaSkipped += 1;
+    } else {
+      attemptsMade += 1;
+      lastAttempt = attempt;
+    }
+  }
+
+  if (attemptsMade === 0 && quotaSkipped > 0) {
+    await writeEmailLog({
+      recipient: recipientStr,
+      subject,
+      role,
+      status: 'failure',
+      accountIndex: 0,
+      provider: 'NONE',
+      accountLabel: 'Quota Exhausted',
+      triggeredBy,
+      error: {
+        message: 'Daily sending quota exhausted across all configured email accounts',
+        code: 'EMAIL_QUOTA_EXHAUSTED',
+      },
+    });
+    return {
+      ok: false,
+      retryable: true,
+      code: 'EMAIL_QUOTA_EXHAUSTED',
+      error: 'Daily sending quota exhausted across all configured accounts',
+    };
+  }
+
+  return {
+    ok: false,
+    retryable: true,
+    accountId: lastAttempt?.accountId || null,
+    provider: lastAttempt?.provider || null,
+    latencyMs: lastAttempt?.latencyMs || null,
+    code: lastAttempt?.error?.code || 'DELIVERY_FAILED',
+    error: lastAttempt?.error?.message || 'All eligible email providers failed to deliver email',
+  };
+};
+
+export const sendMail = async ({
+  to,
+  subject,
+  html,
+  role = 'system',
+  triggeredBy = 'SYSTEM',
+  mailType = 'generic',
+  dedupeKey = undefined,
+  inline = true,
+}) => {
+  const recipientStr = Array.isArray(to) ? to.map((t) => t.email || t).join(', ') : String(to || '');
+  let outboxDoc = null;
+
+  if (isDbConnected()) {
+    try {
+      outboxDoc = await EmailOutbox.create({
+        ...(dedupeKey ? { dedupeKey } : {}),
+        to: recipientStr,
+        subject,
+        html,
+        role,
+        mailType,
+        triggeredBy,
+        status: inline ? 'processing' : 'pending',
+        attempts: inline ? 1 : 0,
+        nextRunAt: new Date(),
+        lockedAt: inline ? new Date() : null,
+      });
+    } catch (err) {
+      if (err?.code === 11000 && dedupeKey) {
+        logger.info('Duplicate EmailOutbox dedupeKey suppressed', { dedupeKey, to: recipientStr });
+        return true;
+      }
+      logger.warn('Failed to persist EmailOutbox entry, continuing with direct delivery:', {
+        error: err.message,
+      });
+    }
+  }
+
+  if (!inline) {
+    return true;
+  }
+
+  const delivery = await deliverDirect({ to, subject, html, role, triggeredBy });
+
+  if (outboxDoc) {
+    try {
+      if (delivery.ok) {
+        await EmailOutbox.findByIdAndUpdate(outboxDoc._id, {
+          $set: {
+            status: 'sent',
+            sentAt: new Date(),
+            lockedAt: null,
+            lastAccountId: delivery.accountId || null,
+            lastProvider: delivery.provider || null,
+            lastLatencyMs: delivery.latencyMs ?? null,
+            lastErrorCode: null,
+            lastError: null,
+          },
+        });
+      } else if (!delivery.retryable) {
+        await EmailOutbox.findByIdAndUpdate(outboxDoc._id, {
+          $set: {
+            status: 'dead_letter',
+            lockedAt: null,
+            lastAccountId: delivery.accountId || null,
+            lastProvider: delivery.provider || null,
+            lastLatencyMs: delivery.latencyMs ?? null,
+            lastErrorCode: delivery.code || 'EMAIL_UNRECOVERABLE',
+            lastError: delivery.error || 'Unrecoverable delivery failure',
+          },
+        });
+      } else {
+        await EmailOutbox.findByIdAndUpdate(outboxDoc._id, {
+          $set: {
+            status: 'pending',
+            lockedAt: null,
+            nextRunAt: new Date(Date.now() + OUTBOX_RETRY_BASE_MS),
+            lastAccountId: delivery.accountId || null,
+            lastProvider: delivery.provider || null,
+            lastLatencyMs: delivery.latencyMs ?? null,
+            lastErrorCode: delivery.code || 'DELIVERY_FAILED',
+            lastError: delivery.error || 'Inline delivery failed; scheduled for retry',
+          },
+        });
+      }
+    } catch (err) {
+      logger.warn('Failed to update EmailOutbox status after inline delivery:', {
+        outboxId: outboxDoc._id,
+        error: err.message,
+      });
+    }
+  }
+
+  return Boolean(delivery.ok);
 };
 
 /**
  * Dispatches an admin-initiated diagnostic test email via auto-failover or a targeted accountId.
  */
 export const sendTestEmail = async ({ to, accountId = null, triggeredBy = 'ADMIN_DIAG' }) => {
-  const brevoAccounts = brevoConfig.accounts;
-  const smtpAccounts = discoverSmtpAccounts();
   const timestamp = new Date().toISOString();
 
   const subject = `[NoDues Diagnostic] Email Delivery Verification (${new Date().toLocaleTimeString('en-US', { hour12: false })})`;
@@ -677,61 +1271,23 @@ export const sendTestEmail = async ({ to, accountId = null, triggeredBy = 'ADMIN
     </div>
   `;
 
-  if (accountId) {
-    if (accountId.startsWith('brevo_')) {
-      const idx = parseInt(accountId.replace('brevo_', ''), 10) - 1;
-      if (!Number.isInteger(idx) || idx < 0 || idx >= brevoAccounts.length) {
-        return { delivered: false, code: 'ACCOUNT_NOT_FOUND', error: `Account ${accountId} is not configured` };
-      }
-      const attempt = await attemptBrevoDelivery(idx, { to, subject, html, role: 'admin', triggeredBy });
-      return attempt.ok
-        ? { delivered: true, accountId: attempt.accountId, provider: attempt.provider, messageId: attempt.messageId, latencyMs: attempt.latencyMs }
-        : { delivered: false, accountId: attempt.accountId, provider: attempt.provider, latencyMs: attempt.latencyMs, code: attempt.error?.code, error: attempt.error?.message };
-    }
-
-    if (accountId.startsWith('smtp_')) {
-      const idx = parseInt(accountId.replace('smtp_', ''), 10) - 1;
-      if (!Number.isInteger(idx) || idx < 0 || idx >= smtpAccounts.length) {
-        return { delivered: false, code: 'ACCOUNT_NOT_FOUND', error: `Account ${accountId} is not configured` };
-      }
-      const attempt = await attemptSmtpDelivery(idx, { to, subject, html, role: 'admin', triggeredBy });
-      return attempt.ok
-        ? { delivered: true, accountId: attempt.accountId, provider: attempt.provider, messageId: attempt.messageId, latencyMs: attempt.latencyMs }
-        : { delivered: false, accountId: attempt.accountId, provider: attempt.provider, latencyMs: attempt.latencyMs, code: attempt.error?.code, error: attempt.error?.message };
-    }
-
-    return { delivered: false, code: 'INVALID_ACCOUNT_ID', error: `Unknown account identifier: ${accountId}` };
+  const result = await deliverDirect({ to, subject, html, role: 'admin', triggeredBy, accountId });
+  if (result.ok) {
+    return {
+      delivered: true,
+      accountId: result.accountId,
+      provider: result.provider,
+      messageId: result.messageId,
+      latencyMs: result.latencyMs,
+    };
   }
-
-  const { eligibleBrevo, eligibleSmtp, hasConfiguredAccounts } = await getEligibleAccountIndices();
-  if (!hasConfiguredAccounts) {
-    return { delivered: false, code: 'EMAIL_NO_ACCOUNTS', error: 'No email providers configured on this server' };
-  }
-  if (eligibleBrevo.length === 0 && eligibleSmtp.length === 0) {
-    return { delivered: false, code: 'EMAIL_QUOTA_EXHAUSTED', error: 'Daily sending quota exhausted across all configured accounts' };
-  }
-
-  let lastError = null;
-  for (const idx of eligibleBrevo) {
-    const attempt = await attemptBrevoDelivery(idx, { to, subject, html, role: 'admin', triggeredBy });
-    if (attempt.ok) {
-      return { delivered: true, accountId: attempt.accountId, provider: attempt.provider, messageId: attempt.messageId, latencyMs: attempt.latencyMs };
-    }
-    lastError = attempt.error;
-  }
-
-  for (const idx of eligibleSmtp) {
-    const attempt = await attemptSmtpDelivery(idx, { to, subject, html, role: 'admin', triggeredBy });
-    if (attempt.ok) {
-      return { delivered: true, accountId: attempt.accountId, provider: attempt.provider, messageId: attempt.messageId, latencyMs: attempt.latencyMs };
-    }
-    lastError = attempt.error;
-  }
-
   return {
     delivered: false,
-    code: lastError?.code || 'DELIVERY_FAILED',
-    error: lastError?.message || 'All configured email providers failed to deliver test email',
+    ...(result.accountId ? { accountId: result.accountId } : {}),
+    ...(result.provider ? { provider: result.provider } : {}),
+    ...(result.latencyMs != null ? { latencyMs: result.latencyMs } : {}),
+    code: result.code || 'DELIVERY_FAILED',
+    error: result.error || 'Email delivery failed',
   };
 };
 
@@ -745,7 +1301,7 @@ const escapeHtml = (value) => {
     .replace(/'/g, '&#39;');
 };
 
-export const sendFeedbackEmail = async (feedbackData, user) => {
+export const sendFeedbackEmail = async (feedbackData, user, options = {}) => {
   const adminEmail = process.env.ADMIN_EMAIL || 'chandrakant@nodues.com';
   const rawRating = Number(feedbackData?.rating);
   const rating = Number.isInteger(rawRating) ? Math.min(5, Math.max(1, rawRating)) : 5;
@@ -811,11 +1367,14 @@ export const sendFeedbackEmail = async (feedbackData, user) => {
     subject,
     html,
     role: 'admin',
+    mailType: 'feedback',
     triggeredBy: (user?._id || user?.userId || 'anonymous').toString(),
+    ...(options.inline !== undefined ? { inline: options.inline } : {}),
+    ...(options.dedupeKey ? { dedupeKey: options.dedupeKey } : {}),
   });
 };
 
-export const sendCredentialEmail = async (to, name, identifier, password, role) => {
+export const sendCredentialEmail = async (to, name, identifier, password, role, options = {}) => {
   if (role === 'student' && !process.env.ENABLE_STUDENT_EMAILS) return true;
 
   const loginUrl = process.env.FRONTEND_URL || 'https://nodues-arcclub.tech';
@@ -845,5 +1404,14 @@ export const sendCredentialEmail = async (to, name, identifier, password, role) 
     </div>
   `;
 
-  return sendMail({ to, subject, html, role });
+  return sendMail({
+    to,
+    subject,
+    html,
+    role,
+    mailType: 'credential',
+    ...(options.triggeredBy ? { triggeredBy: options.triggeredBy } : {}),
+    ...(options.inline !== undefined ? { inline: options.inline } : {}),
+    ...(options.dedupeKey ? { dedupeKey: options.dedupeKey } : {}),
+  });
 };

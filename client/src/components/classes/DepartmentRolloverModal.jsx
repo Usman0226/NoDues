@@ -41,11 +41,11 @@ export default function DepartmentRolloverModal({
 
     getDepartmentRolloverPreview({ departmentId })
       .then((res) => {
-        const payload = res?.data?.data || res?.data || res;
+        const payload = res?.data || res;
         setPreviewData(payload);
       })
       .catch((err) => {
-        const msg = err?.message || err?.response?.data?.message || 'Failed to load department rollover preview';
+        const msg = err?.message || 'Failed to load department rollover preview';
         setError(msg);
       })
       .finally(() => {
@@ -87,7 +87,7 @@ export default function DepartmentRolloverModal({
       if (onSuccess) onSuccess();
       onClose();
     } catch (err) {
-      const msg = err?.message || err?.response?.data?.message || 'Failed to execute department rollover';
+      const msg = err?.message || 'Failed to execute department rollover';
       toast.error(msg);
     } finally {
       setExecuting(false);
@@ -111,12 +111,12 @@ export default function DepartmentRolloverModal({
       }
       size="lg"
       footer={
-        <div className="flex items-center justify-between w-full">
-          <Button variant="ghost" size="sm" onClick={onClose} disabled={executing}>
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 w-full">
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={executing} className="w-full sm:w-auto">
             Cancel
           </Button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto">
             {!confirmStep ? (
               <Button
                 variant="primary"

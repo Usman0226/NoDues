@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, Outlet, Link } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, Outlet, Link, useNavigate } from 'react-router-dom';
 import { AuthProvider, AuthContext } from './context/AuthContext';
 import { useAuth } from './hooks/useAuth';
 import { UIProvider, UIContext } from './context/UIContext';
@@ -44,6 +44,7 @@ import BatchStudentDetail from './pages/admin/BatchStudentDetail';
 import Subjects from './pages/admin/Subjects';
 import Batches from './pages/admin/Batches';
 import EmailMonitor from './pages/admin/EmailMonitor';
+import SystemHealth from './pages/admin/SystemHealth';
 import CoCurricular from './pages/admin/CoCurricular';
 import FeedbackReview from './pages/admin/FeedbackReview';
 
@@ -188,14 +189,15 @@ const RoleRedirect = () => {
 const AppContent = () => {
   const { isGlobalLoading, loadingMessage, isFeedbackOpen, closeFeedback, feedbackContext } = useUI();
   const { user, loading: authLoading } = useAuth();
+  const navigate = useNavigate();
 
   if (authLoading) {
     return <PageSpinner message="Restoring Secure Session..." />;
   }
 
-  const handleUnauthorized = ()=>{
-      window.location.replace(window.location.origin+'/login')
-  }
+  const handleUnauthorized = () => {
+    navigate(user ? getRoleRedirect(user.role) : '/login', { replace: true });
+  };
 
   return (
     <>
@@ -249,6 +251,7 @@ const AppContent = () => {
             <Route path="/admin" element={<AdminDashboard />} />
             <Route path="/admin/departments" element={<Departments />} />
             <Route path="/admin/departments/:deptId/classes" element={<DepartmentClasses />} />
+            <Route path="/admin/classes" element={<ProtectedRoute allowedRoles={[ROLES.ADMIN]}><DepartmentClasses /></ProtectedRoute>} />
             <Route path="/admin/class/:classId" element={<ClassDetail />} />
             <Route path="/admin/faculty" element={<FacultyList />} />
             <Route path="/admin/students" element={<StudentList />} />
@@ -268,6 +271,7 @@ const AppContent = () => {
             <Route path="/admin/batch/:batchId/students/:studentId" element={<BatchStudentDetail />} />
             <Route path="/admin/co-curricular" element={<CoCurricular />} />
             <Route path="/admin/email-monitor" element={<EmailMonitor />} />
+            <Route path="/admin/system" element={<ProtectedRoute allowedRoles={[ROLES.ADMIN]}><SystemHealth /></ProtectedRoute>} />
             <Route element={<ProtectedRoute allowedRoles={[ROLES.ADMIN]}><FeedbackReview /></ProtectedRoute>} path="/admin/feedback" />
             <Route path="/change-password" element={<ChangePassword />} />
 
@@ -295,7 +299,8 @@ const AppContent = () => {
             <Route path="/hod/batch/:batchId" element={<BatchView />} />
             <Route path="/hod/batch/:batchId/students/:studentId" element={<BatchStudentDetail />} />
 
-            <Route path="/faculty" element={<FacultyDashboard />} />
+            <Route path="/faculty" element={<Navigate to="/faculty/pending" replace />} />
+            <Route path="/faculty/dashboard" element={<FacultyDashboard />} />
             <Route path="/faculty/classes" element={<MyClasses />} />
             <Route path="/faculty/pending" element={<Pending />} />
             <Route path="/faculty/mentoring" element={<Mentoring />} />
@@ -314,7 +319,9 @@ const AppContent = () => {
                 <h1 className="text-4xl font-brand text-navy mb-2">403</h1>
                 <p className="text-muted-foreground">You do not have permission to access this page.</p>
               </div>
-                <div onClick={ ()=> handleUnauthorized()}> <Button> <Home/> Go to Home</Button></div>
+              <Button variant="primary" onClick={handleUnauthorized}>
+                <Home size={16} /> Go to Home
+              </Button>
             </div>
           } />
           <Route path="*" element={

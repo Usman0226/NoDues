@@ -7,7 +7,8 @@ import { ROLES } from '../../utils/constants';
 import {
   LayoutDashboard, Users, BookOpen, ClipboardCheck,
   Shield, History, ChevronRight, UserCheck,
-  Building2, AlertTriangle, Layers, X, GraduationCap, Inbox, MessageSquarePlus, MessageSquare, Wand2
+  Building2, AlertTriangle, Layers, X, GraduationCap, Inbox, MessageSquarePlus, MessageSquare, Wand2,
+  Activity, KeyRound, MoreHorizontal
 } from 'lucide-react';
 import { formatRole } from '../../utils/formatters';
 import { useSetupWizardFlag } from '../../hooks/useFeatureFlag';
@@ -25,10 +26,16 @@ const NAV_CONFIG = {
       { label: 'Students', path: '/admin/students', icon: Users },
     ]},
     { label: 'Academic', icon: BookOpen, items: [
+      { label: 'Classes', path: '/admin/classes', icon: GraduationCap },
       { label: 'Setup Wizard', path: '/admin/setup', icon: Wand2 },
       { label: 'Subjects', path: '/admin/subjects', icon: BookOpen },
       { label: 'Batches', path: '/admin/batches', icon: Layers },
       { label: 'Co-Curricular', path: '/admin/co-curricular', icon: ClipboardCheck },
+    ]},
+    { label: 'System', icon: Activity, items: [
+      { label: 'Health & Sync', path: '/admin/system', icon: Activity },
+      { label: 'Approval Logs', path: '/faculty/history', icon: History },
+      { label: 'Account Security', path: '/change-password', icon: KeyRound },
     ]},
   ],
   [ROLES.HOD]: [
@@ -53,20 +60,33 @@ const NAV_CONFIG = {
     ]},
     {label: 'System', icon: LayoutDashboard, items: [
       { label: 'Action History', path: '/faculty/history', icon: History },
+      { label: 'Account Security', path: '/change-password', icon: KeyRound },
     ]},
   ],
   [ROLES.FACULTY]: [
     { label: 'Pending', path: '/faculty/pending', icon: ClipboardCheck },
-    { label: 'Dashboard', path: '/faculty', icon: LayoutDashboard },
     { label: 'Mentoring', path: '/faculty/mentoring', icon: UserCheck },
     { label: 'My Classes', path: '/faculty/classes', icon: GraduationCap },
-    { label: 'History', path: '/faculty/history', icon: History },
+    {
+      label: 'More',
+      icon: MoreHorizontal,
+      items: [
+        { label: 'Dashboard', path: '/faculty/dashboard', icon: LayoutDashboard },
+        { label: 'History', path: '/faculty/history', icon: History },
+        { label: 'Security', path: '/change-password', icon: KeyRound },
+        { label: 'Give Feedback', action: 'feedback', icon: MessageSquarePlus },
+      ],
+    },
   ],
 };
 
 NAV_CONFIG[ROLES.AO] = NAV_CONFIG[ROLES.HOD];
 
 const isNavItemActive = (itemPath, pathname) => {
+  if (!itemPath) return false;
+  if (itemPath === '/admin/classes') {
+    return pathname.startsWith('/admin/classes') || pathname.startsWith('/admin/class/');
+  }
   if (itemPath === '/hod/classes') {
     return pathname.startsWith('/hod/classes') || pathname.includes('/hod/class/');
   }
@@ -86,9 +106,27 @@ const isNavItemActive = (itemPath, pathname) => {
   );
 };
 
-const SidebarLink = ({ item, collapsed, location, onMobileClose }) => {
+const SidebarLink = ({ item, collapsed, location, onMobileClose, onAction }) => {
   const isActive = isNavItemActive(item.path, location.pathname);
   const Icon = item.icon;
+
+  if (item.action) {
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          onMobileClose?.();
+          onAction?.(item.action);
+        }}
+        className="w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 group border border-transparent text-indigo-100/55 hover:bg-white/7 hover:text-white hover:border-white/10"
+      >
+        <Icon size={18} className="shrink-0 text-indigo-100/55 group-hover:text-white" />
+        <div className={`nav-text text-[10px] text-left truncate transition-all duration-300 overflow-hidden ${collapsed ? 'w-0 opacity-0' : 'w-full opacity-100'}`}>
+          {item.label}
+        </div>
+      </button>
+    );
+  }
 
   return (
     <NavLink
@@ -108,7 +146,7 @@ const SidebarLink = ({ item, collapsed, location, onMobileClose }) => {
   );
 };
 
-const SidebarSection = ({ section, collapsed, location, onMobileClose, isExpanded, onToggle }) => {
+const SidebarSection = ({ section, collapsed, location, onMobileClose, isExpanded, onToggle, onAction }) => {
   const hasActiveChild = section.items.some((item) => isNavItemActive(item.path, location.pathname));
   const Icon = section.icon;
 
@@ -144,11 +182,12 @@ const SidebarSection = ({ section, collapsed, location, onMobileClose, isExpande
           <div className="pl-6 space-y-1 mt-1">
             {section.items.map((item) => (
               <SidebarLink
-                key={item.path}
+                key={item.path || item.label}
                 item={item}
                 collapsed={collapsed}
                 location={location}
                 onMobileClose={onMobileClose}
+                onAction={onAction}
               />
             ))}
           </div>
@@ -165,18 +204,21 @@ const Sidebar = ({ mobileOpen, onMobileClose }) => {
   const { isEnabled: wizardEnabled } = useSetupWizardFlag();
   const navItems = useMemo(() => {
     const baseConfig = NAV_CONFIG[user?.role] || [];
-    // If setup wizard is explicitly disabled by feature flag, filter it out
-    if (wizardEnabled === false) {
-      return baseConfig.map((section) =>
-        section.items
-          ? {
-              ...section,
-              items: section.items.filter((item) => item.path !== '/admin/setup' && item.path !== '/hod/setup'),
-            }
-          : section
-      );
-    }
-    return baseConfig;
+    const hideAdminSetup = wizardEnabled === false;
+    const hideHodSetup = wizardEnabled === false || user?.role === ROLES.AO;
+
+    return baseConfig.map((section) =>
+      section.items
+        ? {
+            ...section,
+            items: section.items.filter(
+              (item) =>
+                !(hideAdminSetup && item.path === '/admin/setup') &&
+                !(hideHodSetup && item.path === '/hod/setup')
+            ),
+          }
+        : section
+    );
   }, [user?.role, wizardEnabled]);
 
   const activeSectionLabel = useMemo(() => {
@@ -211,7 +253,15 @@ const Sidebar = ({ mobileOpen, onMobileClose }) => {
           <h2 className="text-white font-brand text-2xl tracking-tight leading-none">
             No<span className="text-gold">Dues</span>
           </h2>
-          <p className="text-[8px] uppercase tracking-[0.3em] font-black text-indigo-200/50 mt-1">Admin Portal</p>
+          <p className="text-[8px] uppercase tracking-[0.3em] font-black text-indigo-200/50 mt-1">
+            {user?.role === ROLES.FACULTY
+              ? 'Faculty Portal'
+              : user?.role === ROLES.HOD
+                ? 'HoD Portal'
+                : user?.role === ROLES.AO
+                  ? 'AO Portal'
+                  : 'Admin Portal'}
+          </p>
         </div>
         <div className={`absolute inset-0 flex items-center justify-center transition-all duration-300 pointer-events-none ${displayCollapsed ? 'opacity-100' : 'opacity-0'}`}>
           <span className="text-gold font-brand text-2xl">N</span>
@@ -237,6 +287,9 @@ const Sidebar = ({ mobileOpen, onMobileClose }) => {
                 location={location}
                 onMobileClose={onMobileClose}
                 isExpanded={expandedSection === item.label}
+                onAction={(action) => {
+                  if (action === 'feedback') openFeedback({ source: 'sidebar' });
+                }}
                 onToggle={() =>
                   setSectionToggle({
                     routeKey: currentRouteKey,
@@ -258,20 +311,22 @@ const Sidebar = ({ mobileOpen, onMobileClose }) => {
           );
         })}
 
-        {/* Give Feedback Item */}
-        <button
-          type="button"
-          onClick={() => {
-            onMobileClose?.();
-            openFeedback({ source: 'sidebar' });
-          }}
-          className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 group border border-transparent text-indigo-100/55 hover:bg-indigo-500/10 hover:text-white hover:border-indigo-500/20 mt-4`}
-        >
-          <MessageSquarePlus size={18} className="shrink-0 text-indigo-100/55 group-hover:text-white" />
-          <div className={`nav-text text-[10px] text-left truncate transition-all duration-300 overflow-hidden ${displayCollapsed ? 'w-0 opacity-0' : 'w-full opacity-100'}`}>
-            Give Feedback
-          </div>
-        </button>
+        {/* Give Feedback Item (hidden for Faculty sidebar to keep navigation minimal; floating button stays active) */}
+        {user?.role !== ROLES.FACULTY && (
+          <button
+            type="button"
+            onClick={() => {
+              onMobileClose?.();
+              openFeedback({ source: 'sidebar' });
+            }}
+            className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 group border border-transparent text-indigo-100/55 hover:bg-indigo-500/10 hover:text-white hover:border-indigo-500/20 mt-4`}
+          >
+            <MessageSquarePlus size={18} className="shrink-0 text-indigo-100/55 group-hover:text-white" />
+            <div className={`nav-text text-[10px] text-left truncate transition-all duration-300 overflow-hidden ${displayCollapsed ? 'w-0 opacity-0' : 'w-full opacity-100'}`}>
+              Give Feedback
+            </div>
+          </button>
+        )}
       </nav>
 
       <div className={`p-6 border-t border-white/10 shrink-0 transition-all duration-300 ${displayCollapsed ? 'opacity-0 invisible' : 'opacity-100 visible'}`}>

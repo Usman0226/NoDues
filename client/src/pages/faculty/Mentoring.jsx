@@ -95,6 +95,7 @@ const Mentoring = () => {
   const [selectedStudentId, setSelectedStudentId] = useState(null);
   const [clearanceData, setClearanceData] = useState(null);
   const [clearanceLoading, setClearanceLoading] = useState(false);
+  const [clearanceError, setClearanceError] = useState('');
 
   // Mark Due Modal
   const [dueModalOpen, setDueModalOpen] = useState(false);
@@ -102,6 +103,7 @@ const Mentoring = () => {
   const [dueType, setDueType] = useState('lab');
   const [dueRemarks, setDueRemarks] = useState('');
   const [dueAmount, setDueAmount] = useState('');
+  const [dueError, setDueError] = useState('');
   const [dueSubmitting, setDueSubmitting] = useState(false);
 
   const fetchMenteesData = useCallback(async (isSilent = false) => {
@@ -130,8 +132,7 @@ const Mentoring = () => {
         setClasses(data.classes);
       }
     } catch (err) {
-      console.error('Failed to load mentees:', err);
-      setError(err?.response?.data?.message || err?.message || 'Failed to load mentees list');
+      setError(err?.message || 'Failed to load mentees list');
       toast.error('Failed to fetch assigned mentees');
     } finally {
       setLoading(false);
@@ -210,8 +211,7 @@ const Mentoring = () => {
         handleInspectClearance(selectedStudentId);
       }
     } catch (err) {
-      console.error('Approval failed:', err);
-      toast.error(err?.response?.data?.message || 'Failed to approve clearance');
+      toast.error(err?.message || 'Failed to approve clearance');
       await fetchMenteesData(true);
     } finally {
       setActionLoading(null);
@@ -258,8 +258,7 @@ const Mentoring = () => {
         handleInspectClearance(selectedStudentId);
       }
     } catch (err) {
-      console.error('Clear due failed:', err);
-      toast.error(err?.response?.data?.message || 'Failed to clear due');
+      toast.error(err?.message || 'Failed to clear due');
       await fetchMenteesData(true);
     } finally {
       setActionLoading(null);
@@ -309,8 +308,7 @@ const Mentoring = () => {
         handleInspectClearance(selectedStudentId);
       }
     } catch (err) {
-      console.error('Reset failed:', err);
-      toast.error(err?.response?.data?.message || 'Failed to reset approval');
+      toast.error(err?.message || 'Failed to reset approval');
       await fetchMenteesData(true);
     } finally {
       setActionLoading(null);
@@ -344,45 +342,19 @@ const Mentoring = () => {
       return;
     }
 
+    if (!dueRemarks.trim()) {
+      const msg = 'Please specify the reason/remarks for flagging a due.';
+      setDueError(msg);
+      return toast.error(msg);
+    }
+
+    setDueError('');
     setDueSubmitting(true);
     const targetApprovalId = dueTarget.approvalId;
     const targetStudentName = dueTarget.studentName;
     const remarksVal = dueRemarks.trim();
     const typeVal = dueType;
     const amountVal = dueAmount ? Number(dueAmount) : 0;
-
-    // Optimistic in-place update
-    setMentees((prev) =>
-      prev.map((m) => {
-        if (m.mentorApproval?._id === targetApprovalId) {
-          const wasPending = m.mentorApproval.action === 'pending' || m.mentorApproval.action === 'not_submitted';
-          const wasApproved = m.mentorApproval.action === 'approved';
-          const updatedStats = {
-            ...m.stats,
-            approved: Math.max(0, (m.stats?.approved || 0) - (wasApproved ? 1 : 0)),
-            pending: Math.max(0, (m.stats?.pending || 0) - (wasPending ? 1 : 0)),
-            due: (m.stats?.due || 0) + 1,
-          };
-          updatedStats.percent = updatedStats.total > 0 ? Math.round((updatedStats.approved / updatedStats.total) * 100) : 0;
-          return {
-            ...m,
-            isMyActionPending: false,
-            isMyDueFlagged: true,
-            mentorApproval: {
-              ...m.mentorApproval,
-              action: 'due_marked',
-              dueType: typeVal,
-              remarks: remarksVal,
-              amount: amountVal,
-            },
-            stats: updatedStats,
-            overallStatus: 'has_dues',
-          };
-        }
-        return m;
-      })
-    );
-    setDueModalOpen(false);
 
     try {
       await markDueRecord({
@@ -392,14 +364,17 @@ const Mentoring = () => {
         amount: amountVal,
       });
       toast.success(`Deficiency flagged for ${targetStudentName}`);
+      setDueModalOpen(false);
+      setDueRemarks('');
+      setDueAmount('');
       await fetchMenteesData(true);
       if (inspectModalOpen && clearanceData) {
         handleInspectClearance(selectedStudentId);
       }
     } catch (err) {
-      console.error('Mark due failed:', err);
-      toast.error(err?.response?.data?.message || 'Failed to flag due');
-      await fetchMenteesData(true);
+      const msg = err?.message || 'Failed to flag due. Please try again.';
+      setDueError(msg);
+      toast.error(msg);
     } finally {
       setDueSubmitting(false);
     }
@@ -410,12 +385,14 @@ const Mentoring = () => {
     setSelectedStudentId(studentId);
     setInspectModalOpen(true);
     setClearanceLoading(true);
+    setClearanceError('');
     try {
       const res = await getMenteeClearance(studentId);
-      setClearanceData(res?.data?.data || res?.data || null);
+      setClearanceData(res?.data || null);
     } catch (err) {
-      console.error('Failed to load clearance details:', err);
-      toast.error('Failed to load student clearance breakdown');
+      const msg = err?.message || 'Failed to load student clearance breakdown';
+      setClearanceError(msg);
+      toast.error(msg);
     } finally {
       setClearanceLoading(false);
     }
@@ -540,8 +517,7 @@ const Mentoring = () => {
             toast.success(`Approved mentor clearance for ${approvalIds.length} students`);
             await fetchMenteesData(true);
           } catch (err) {
-            console.error('Bulk approve failed:', err);
-            toast.error(err?.response?.data?.message || 'Bulk approval failed');
+            toast.error(err?.message || 'Bulk approval failed');
             await fetchMenteesData(true);
           } finally {
             setActionLoading(null);
@@ -953,6 +929,7 @@ const Mentoring = () => {
           onClose={() => {
             setInspectModalOpen(false);
             setClearanceData(null);
+            setClearanceError('');
           }}
           title="Mentee Clearance Breakdown"
           size="xl"
@@ -961,6 +938,19 @@ const Mentoring = () => {
             <div className="p-12 flex flex-col items-center justify-center gap-3">
               <Spinner className="w-8 h-8 text-indigo-600" />
               <p className="text-xs text-zinc-500 font-bold uppercase tracking-wider">Loading clearance details...</p>
+            </div>
+          ) : clearanceError ? (
+            <div className="p-6 text-center bg-red-50/70 rounded-xl border border-red-200 space-y-3">
+              <AlertTriangle className="mx-auto text-red-500" size={28} />
+              <p className="text-xs font-semibold text-red-700">{clearanceError}</p>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => selectedStudentId && handleInspectClearance(selectedStudentId)}
+              >
+                <RefreshCw size={13} className="mr-1.5" /> Retry
+              </Button>
             </div>
           ) : !clearanceData ? (
             <div className="p-8 text-center text-zinc-500 text-xs font-medium">No clearance records found for this student.</div>
@@ -1012,7 +1002,7 @@ const Mentoring = () => {
               )}
 
               {/* Progress Summary Metrics */}
-              <div className="grid grid-cols-4 gap-2.5 text-center">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
                 <div className="p-2.5 bg-zinc-50 rounded-xl border border-zinc-100">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Total</p>
                   <p className="text-lg font-black text-navy mt-0.5">{clearanceData.summary?.total || 0}</p>
@@ -1177,10 +1167,11 @@ const Mentoring = () => {
         {/* Modal: Flag Due on Mentee */}
         <Modal
           isOpen={dueModalOpen}
-          onClose={() => setDueModalOpen(false)}
+          onClose={() => { setDueModalOpen(false); setDueError(''); }}
           title={`Flag Due for ${dueTarget?.studentName || 'Mentee'}`}
+          preventClose={dueSubmitting}
         >
-          <form onSubmit={handleSubmitMarkDue} className="space-y-4">
+          <form onSubmit={handleSubmitMarkDue} noValidate className="space-y-4">
             <div className="p-3 bg-amber-50 rounded-xl border border-amber-200/80 text-xs text-amber-800 space-y-1">
               <p className="font-bold flex items-center gap-1.5 text-[11px]">
                 <AlertTriangle size={13} className="text-amber-600 shrink-0" />
@@ -1190,6 +1181,12 @@ const Mentoring = () => {
                 Marking a due holds this student's mentor clearance until the deficiency is resolved.
               </p>
             </div>
+
+            {dueError && (
+              <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+                {dueError}
+              </div>
+            )}
 
             <div className="space-y-1">
               <label className="text-[10px] font-black uppercase tracking-wider text-zinc-700">Due Category</label>
@@ -1236,18 +1233,18 @@ const Mentoring = () => {
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-zinc-100">
-              <Button type="button" variant="outline" size="sm" onClick={() => setDueModalOpen(false)} className="rounded-xl text-xs font-bold">
+            <div className="flex flex-col-reverse sm:flex-row items-center justify-end gap-2.5 pt-3 border-t border-zinc-100">
+              <Button type="button" variant="secondary" size="sm" onClick={() => { setDueModalOpen(false); setDueError(''); }} disabled={dueSubmitting} className="w-full sm:w-auto rounded-xl text-xs font-bold">
                 Cancel
               </Button>
               <Button
                 type="submit"
                 size="sm"
                 disabled={dueSubmitting || !dueRemarks.trim()}
-                className="bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black uppercase tracking-wider"
+                className="w-full sm:w-auto bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-black uppercase tracking-wider"
               >
                 {dueSubmitting ? <Spinner className="w-3.5 h-3.5 mr-1 text-white" /> : <AlertCircle size={12} className="mr-1" />}
-                Confirm Due
+                {dueError ? 'Retry Flag' : 'Confirm Due'}
               </Button>
             </div>
           </form>

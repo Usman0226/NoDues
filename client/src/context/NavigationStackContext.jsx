@@ -15,6 +15,9 @@ const ROUTE_DEFINITIONS = [
       { label: 'Departments', path: '/admin/departments' },
       { label: 'Academic Groups', path: `/admin/departments/${params.deptId}/classes`, isCurrent: true }
   ]},
+  { pattern: '/admin/classes', end: true, getCrumbs: () => [
+      { label: 'Classes', path: '/admin/classes', isCurrent: true }
+  ]},
   { pattern: '/admin/class/:classId', getCrumbs: () => [
       { label: 'Departments', path: '/admin/departments' },
       { label: 'Class Details', isCurrent: true }
@@ -48,6 +51,9 @@ const ROUTE_DEFINITIONS = [
   ]},
   { pattern: '/admin/email-monitor', end: true, getCrumbs: () => [
       { label: 'Email Monitor', path: '/admin/email-monitor', isCurrent: true }
+  ]},
+  { pattern: '/admin/system', end: true, getCrumbs: () => [
+      { label: 'Health & Sync', path: '/admin/system', isCurrent: true }
   ]},
   { pattern: '/admin/feedback', end: true, getCrumbs: () => [
       { label: 'User Feedback', path: '/admin/feedback', isCurrent: true }
@@ -97,7 +103,8 @@ const ROUTE_DEFINITIONS = [
   ]},
 
   // Faculty Routes
-  { pattern: '/faculty', end: true, getCrumbs: () => [{ label: 'Dashboard', path: '/faculty', isCurrent: true }] },
+  { pattern: '/faculty', end: true, getCrumbs: () => [{ label: 'Clearance Approvals', path: '/faculty/pending', isCurrent: true }] },
+  { pattern: '/faculty/dashboard', end: true, getCrumbs: () => [{ label: 'Dashboard', path: '/faculty/dashboard', isCurrent: true }] },
   { pattern: '/faculty/pending', end: true, getCrumbs: () => [
       { label: 'Clearance Approvals', path: '/faculty/pending', isCurrent: true }
   ]},
