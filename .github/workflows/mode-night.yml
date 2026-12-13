@@ -6,7 +6,6 @@ on:
     # Two staggered Night-window crons improve fallback hit rate; for exact 06:00 PM IST switching,
     # trigger workflow_dispatch via scripts/setup-ist-scheduler.sh or cron-job.org (see docs/DEPLOYMENT_AZURE_RENDER.md).
     - cron: '30 12 * * *'  # 06:00 PM IST
-    - cron: '0 13 * * *'   # 06:30 PM IST fallback
   workflow_dispatch:
 
 concurrency:
