@@ -75,22 +75,6 @@ const HodDashboard = () => {
   const { data: previewResponse, loading: loadingPreview, error: previewError, request: fetchPreview } = useApi(getInitiationPreview, { silent: true });
   const previewData = useMemo(() => previewResponse?.data || [], [previewResponse?.data]);
 
-  const [resizeKey, setResizeKey] = React.useState(0);
-  const containerRef = React.useRef(null);
-
-  useEffect(() => {
-    if (!containerRef.current) return;
-    
-    // Using ResizeObserver to catch layout shifts (like sidebar toggle)
-    // which window.resize doesn't catch.
-    const observer = new ResizeObserver(() => {
-      setResizeKey(prev => prev + 1);
-    });
-    
-    observer.observe(containerRef.current);
-    return () => observer.disconnect();
-  }, []);
-
   useEffect(() => {
     // Delay mounting charts to ensure container dimensions are calculated
     const timer = setTimeout(() => setIsMounted(true), 150);
@@ -231,7 +215,7 @@ const HodDashboard = () => {
   return (
     <PageWrapper title={`${formatRole(user?.role)} Dashboard`} subtitle={`Overview — ${user?.department || 'Department'}`}>
       
-      <div ref={containerRef} className="space-y-10">
+      <div className="space-y-10">
       {/* Minimal Hero Section */}
       <div className="flex flex-col lg:flex-row gap-6 mb-10">
         {/* Progress Card */}
@@ -336,9 +320,16 @@ const HodDashboard = () => {
               </div>
            </div>
            
-           <div className="h-[320px] w-full relative min-h-[320px]">
+           <div className="h-[320px] w-full relative min-h-[320px] min-w-0">
               {chartData.batches.length > 0 && isMounted ? (
-                <ResponsiveContainer key={`bar-${resizeKey}`} width="100%" height="100%" minHeight={320}>
+                <ResponsiveContainer
+                  width="100%"
+                  height={320}
+                  minWidth={0}
+                  minHeight={320}
+                  initialDimension={{ width: 600, height: 320 }}
+                  debounce={50}
+                >
                   <ComposedChart data={chartData.batches} barGap={0}>
                     <defs>
                       <linearGradient id="colorCleared" x1="0" y1="0" x2="0" y2="1">

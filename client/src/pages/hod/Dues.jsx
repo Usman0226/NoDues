@@ -28,7 +28,7 @@ const Dues = () => {
   const [searchValue, setSearchValue] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
-  const { data: response, loading, error, request: fetchDues } = useApi(getHodDues);
+  const { data: response, loading, error, request: fetchDues } = useApi(getHodDues, { immediate: false });
   const total = response?.pagination?.total || 0;
   
   React.useEffect(() => {
@@ -50,7 +50,7 @@ const Dues = () => {
   });
   
   const flattenedDues = React.useMemo(() => {
-    if (!response?.data) return [];
+    if (!Array.isArray(response?.data)) return [];
     return response.data.flatMap(req => {
       if (req.dues && req.dues.length > 0) {
         return req.dues.map((due, idx) => ({

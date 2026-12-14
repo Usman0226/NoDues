@@ -2,10 +2,26 @@ import React, { useMemo, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'react-hot-toast';
 
+// Stable minification-proof function identity registry so production bundles
+// (where multiple API functions minify to 1-letter names like `t`) never collide in React Query's cache.
+const apiFuncIds = new WeakMap();
+let nextApiFuncId = 1;
+
+const getApiFuncId = (fn) => {
+  if (typeof fn !== 'function') return 'invalid';
+  let id = apiFuncIds.get(fn);
+  if (!id) {
+    id = `fn_${nextApiFuncId++}`;
+    apiFuncIds.set(fn, id);
+  }
+  return id;
+};
+
 export const useApi = (apiFunc, options = {}) => {
   const queryClient = useQueryClient();
   const [manualLoading, setManualLoading] = React.useState(false);
   const isRequestInProgress = React.useRef(false);
+  const fallbackInstanceId = React.useId();
 
   const optionsRef = React.useRef(options);
   React.useEffect(() => {
@@ -24,10 +40,14 @@ export const useApi = (apiFunc, options = {}) => {
 
   const queryKey = useMemo(() => {
     if (serializedKey) return JSON.parse(serializedKey);
-    const base = ['api', apiFunc.name || 'unnamed'];
+    const funcId =
+      typeof apiFunc === 'function' && apiFunc.name
+        ? getApiFuncId(apiFunc)
+        : `anon_${fallbackInstanceId}`;
+    const base = ['api', funcId];
     if (serializedParams !== null) base.push(JSON.parse(serializedParams));
     return base;
-  }, [serializedKey, serializedParams, apiFunc]);
+  }, [serializedKey, serializedParams, apiFunc, fallbackInstanceId]);
 
   const {
     data,

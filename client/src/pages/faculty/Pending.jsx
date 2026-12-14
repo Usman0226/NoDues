@@ -222,7 +222,8 @@ const Pending = () => {
     return baseOptions;
   }, [user?.role]);
   const { data: response, loading, error, request: fetchApprovals, setData: setResponse } =
-    useApi(getPendingApprovals);
+    useApi(getPendingApprovals, { immediate: false });
+  const isInitialLoading = response === undefined && !error;
 
   const [isTourActive, setIsTourActive] = useState(false);
 
@@ -280,7 +281,7 @@ const Pending = () => {
 
   const baseApprovals = useMemo(() => {
     if (Array.isArray(response)) return response;
-    return response?.data || [];
+    return Array.isArray(response?.data) ? response.data : [];
   }, [response]);
 
   const useDummyData = isTourActive && baseApprovals.length === 0;
@@ -839,7 +840,7 @@ const Pending = () => {
               <p className="text-muted-foreground mb-6 max-w-sm mx-auto">{error}</p>
               <Button variant="primary" onClick={() => fetchApprovals()}>Retry Sync</Button>
             </div>
-          ) : approvals.length === 0 && !loading ? (
+          ) : approvals.length === 0 && !loading && !isInitialLoading ? (
             <div className="bg-white border border-dashed border-zinc-200 rounded-2xl p-16 text-center">
               <div className="bg-zinc-50 h-20 w-20 rounded-full flex items-center justify-center mx-auto mb-6">
                 {searchValue || selectedBatch !== 'all' ? (
@@ -879,7 +880,7 @@ const Pending = () => {
               <Table
                 columns={columns}
                 data={approvals}
-                loading={loading}
+                loading={loading || isInitialLoading}
                 pagination={{
                   total,
                   page,

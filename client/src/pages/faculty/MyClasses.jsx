@@ -42,7 +42,7 @@ const MyClasses = () => {
   };
 
   const { data, loading, error, request: fetchClasses } = useApi(
-    () => getMyClasses(), 
+    getMyClasses, 
     { immediate: true }
   );
 
