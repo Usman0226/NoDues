@@ -195,5 +195,5 @@ jobs:
       - name: Skip live restart if VM is deallocated
         if: steps.creds.outputs.configured == 'true' && steps.vm_state.outputs.power_state != 'PowerState/running'
         run: |
-          echo "VM is currently ${{ steps.vm_state.outputs.power_state }} (Night Mode). Next Day Mode boot will pull the new GHCR image automatically."
+          echo "VM is currently ${{ steps.vm_state.outputs.power_state }} (Night Mode). "
           echo "VM skipped (${{ steps.vm_state.outputs.power_state }}); new GHCR image \`${{ github.sha }}\` is staged." >> "$GITHUB_STEP_SUMMARY"
