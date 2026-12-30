@@ -95,6 +95,9 @@ nodueApprovalSchema.index({ facultyId: 1, action: 1, studentRollNo: 1 });
 // Optimization: Eliminates in-memory RAM sort in getApprovalHistory (ESR ordering: equality, sort, range)
 nodueApprovalSchema.index({ facultyId: 1, actionedAt: -1, action: 1 });
 
+// Admin approval logs: sorted chronologically across institution without facultyId filter
+nodueApprovalSchema.index({ actionedAt: -1, action: 1 });
+
 // requestId lookup (recalcRequestStatus) — kept minimal for write speed
 nodueApprovalSchema.index({ requestId: 1, action: 1 });
 

@@ -11,9 +11,8 @@ import { useApi } from '../../hooks/useApi';
 import { useAuth } from '../../hooks/useAuth';
 import { getApprovalHistory } from '../../api/approvals';
 import { getMyBatches } from '../../api/faculty';
+import { getBatches } from '../../api/batch';
 import {
-  History,
-  Filter,
   Calendar,
   Layers,
   RefreshCw,
@@ -21,11 +20,8 @@ import {
   Eye,
   UserCheck,
   FileText,
-  Clock,
-  ExternalLink,
   Download,
-  Lock,
-  CheckCircle2
+  Lock
 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 
@@ -144,6 +140,7 @@ const getColumns = (user, setReviewModal) => [
 ];
 
 const HISTORY_CTX_KEY = 'history_nav_ctx';
+const getScopedBatches = () => getBatches({ limit: 100 });
 
 const FacultyHistory = () => {
   const location = useLocation();
@@ -168,8 +165,21 @@ const FacultyHistory = () => {
 
   const { showGlobalLoader } = useUI();
   const { user } = useAuth();
-  const { data: response, loading, error, request: fetchHistory } = useApi(getApprovalHistory);
-  const { data: batchesRes } = useApi(getMyBatches, { immediate: true });
+  const isAdmin = user?.role === 'admin';
+  const canQueryScopedBatches = isAdmin || user?.role === 'hod' || user?.role === 'ao';
+
+  const { data: response, loading, error, request: fetchHistory } = useApi(getApprovalHistory, {
+    immediate: false,
+  });
+  const isInitialLoading = response === undefined && !error;
+
+  const { data: batchesRes } = useApi(
+    canQueryScopedBatches ? getScopedBatches : getMyBatches,
+    {
+      immediate: Boolean(user?.role),
+      queryKey: ['history-batches', user?.role || 'guest'],
+    }
+  );
 
   const batches = useMemo(() => batchesRes?.data || [], [batchesRes?.data]);
 
@@ -181,17 +191,27 @@ const FacultyHistory = () => {
     ];
   }, [batches]);
 
-  const activeBatches = useMemo(() => batches.filter(b => b.status === 'active'), [batches]);
+  const sortedBatches = useMemo(() => {
+    return [...batches].sort((a, b) => {
+      if (a.status !== b.status) return a.status === 'active' ? -1 : 1;
+      return 0;
+    });
+  }, [batches]);
 
   const batchOptions = useMemo(() => {
     return [
       { id: 'all', name: 'All Batches / Classes' },
-      ...activeBatches.map(b => ({
-        id: b._id,
-        name: `${b.name}${b.semester ? ` (Sem ${b.semester})` : ''}`
-      }))
+      ...sortedBatches.map(b => {
+        const label = b.name || b.className || 'Unnamed Batch';
+        const semSuffix = b.semester ? ` (Sem ${b.semester})` : '';
+        const closedSuffix = b.status === 'closed' ? ' [Closed]' : '';
+        return {
+          id: b._id,
+          name: `${label}${semSuffix}${closedSuffix}`
+        };
+      })
     ];
-  }, [activeBatches]);
+  }, [sortedBatches]);
 
   // Sync navigation context with sessionStorage
   useEffect(() => {
@@ -241,6 +261,7 @@ const FacultyHistory = () => {
       'Batch Status',
       'Requirement',
       'Role Tag',
+      'Actioned By',
       'Action Taken',
       'Deficiency Category',
       'Remarks',
@@ -257,6 +278,7 @@ const FacultyHistory = () => {
         `"${r.batchStatus || ''}"`,
         `"${(getApprovalLabel(r) || '').replace(/"/g, '""')}"`,
         `"${r.roleTag || ''}"`,
+        `"${(r.facultyName || '').replace(/"/g, '""')}"`,
         `"${r.action || ''}"`,
         `"${r.dueType || ''}"`,
         `"${(r.remarks || '').replace(/"/g, '""')}"`,
@@ -274,9 +296,11 @@ const FacultyHistory = () => {
     toast.success('Clearance history exported successfully');
   };
 
+  const pageTitle = isAdmin ? 'Approval Logs' : 'Action History';
+
   if (error) {
     return (
-      <PageWrapper title="Action History" subtitle="Unable to load">
+      <PageWrapper title={pageTitle} subtitle="Unable to load">
         <div className="text-center py-20 bg-white rounded-xl border border-muted shadow-sm">
           <AlertTriangle className="mx-auto text-status-due mb-4" size={48} />
           <h2 className="text-xl font-black text-navy mb-2">Couldn't load history</h2>
@@ -291,8 +315,8 @@ const FacultyHistory = () => {
 
   return (
     <PageWrapper 
-      title="Action History" 
-      subtitle="Record of student approvals and dues you have processed"
+      title={pageTitle} 
+      subtitle={isAdmin ? 'System-wide record of student approvals and dues across all batches' : 'Record of student approvals and dues you have processed'}
       headerActions={
         <div className="flex items-center gap-2">
           <Button 
@@ -316,13 +340,14 @@ const FacultyHistory = () => {
                 action: actionFilter !== 'all' ? actionFilter : undefined,
                 page,
                 limit,
-                search: debouncedSearch
+                search: debouncedSearch,
+                facultyId: facultyId || undefined
               });
               hide();
             }} 
-            disabled={loading}
+            disabled={loading || isInitialLoading}
           >
-            <RefreshCw size={12} className={loading ? 'animate-spin' : ''} />
+            <RefreshCw size={12} className={loading || isInitialLoading ? 'animate-spin' : ''} />
           </Button>
         </div>
       }
@@ -403,7 +428,7 @@ const FacultyHistory = () => {
       <Table
         columns={getColumns(user, setReviewModal)}
         data={rows}
-        loading={loading}
+        loading={loading || isInitialLoading}
         pagination={{
           total,
           page,
@@ -417,28 +442,21 @@ const FacultyHistory = () => {
         searchPlaceholder="Search by student roll number or name..."
       />
 
-      {/* Empty State */}
-      {!loading && rows.length === 0 && !error && (
-        <div className="text-center py-20 bg-white rounded-2xl border border-dashed border-zinc-200 mt-4">
-          <History size={40} className="text-zinc-300 mx-auto mb-3" />
-          <h4 className="text-base font-bold text-navy mb-1">No Historical Records Found</h4>
-          <p className="text-xs text-zinc-500 max-w-sm mx-auto">
-            No clearance actions match your current filter selection. Try selecting a different semester, academic year, or clearing the search.
-          </p>
-          {(semesterFilter !== 'all' || academicYearFilter !== 'all' || batchFilter !== 'all' || actionFilter !== 'all' || searchValue) && (
-            <button
-              className="mt-4 px-4 py-2 rounded-xl bg-zinc-100 text-[10px] uppercase tracking-wider font-black text-navy hover:bg-zinc-200 transition-all"
-              onClick={() => {
-                setSemesterFilter('all');
-                setAcademicYearFilter('all');
-                setBatchFilter('all');
-                setActionFilter('all');
-                setSearchValue('');
-              }}
-            >
-              Clear All Filters
-            </button>
-          )}
+      {/* Empty Filter Reset Action */}
+      {!loading && !isInitialLoading && rows.length === 0 && !error && (semesterFilter !== 'all' || academicYearFilter !== 'all' || batchFilter !== 'all' || actionFilter !== 'all' || searchValue) && (
+        <div className="flex justify-center mt-4">
+          <button
+            className="px-4 py-2 rounded-xl bg-zinc-100 text-[10px] uppercase tracking-wider font-black text-navy hover:bg-zinc-200 transition-all"
+            onClick={() => {
+              setSemesterFilter('all');
+              setAcademicYearFilter('all');
+              setBatchFilter('all');
+              setActionFilter('all');
+              setSearchValue('');
+            }}
+          >
+            Clear All Filters
+          </button>
         </div>
       )}
 

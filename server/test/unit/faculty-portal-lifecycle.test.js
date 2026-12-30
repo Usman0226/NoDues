@@ -534,4 +534,43 @@ describe('Faculty Portal Lifecycle & Closed Batch Guardrails', () => {
     assert.equal(a2.action, 'approved');
     assert.equal(a2.facultyId.toString(), facultyUser._id.toString());
   });
+
+  it('14. GET /api/approvals/history gives admin institution-wide log visibility across all faculty and validates facultyId', async () => {
+    await NodueApproval.findByIdAndUpdate(activeApproval._id, {
+      action: 'approved',
+      actionedAt: new Date(),
+    });
+    await NodueApproval.findByIdAndUpdate(closedApproval._id, {
+      action: 'approved',
+      actionedAt: new Date(Date.now() - 60000),
+    });
+
+    const adminToken = signTestToken({
+      role: 'admin',
+      userId: new mongoose.Types.ObjectId().toString(),
+    });
+
+    const res = await request(app)
+      .get('/api/approvals/history')
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.data.length, 3);
+    assert.ok(res.body.data.every((row) => !['pending', 'not_submitted'].includes(row.action)));
+    assert.ok(res.body.data.some((row) => row.facultyName === 'Dr. Sarah Connor'));
+
+    const filteredRes = await request(app)
+      .get(`/api/approvals/history?facultyId=${facultyUser._id.toString()}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    assert.equal(filteredRes.status, 200);
+    assert.equal(filteredRes.body.data.length, 3);
+
+    const badRes = await request(app)
+      .get('/api/approvals/history?facultyId=invalid-id')
+      .set('Authorization', `Bearer ${adminToken}`);
+
+    assert.equal(badRes.status, 400);
+  });
 });

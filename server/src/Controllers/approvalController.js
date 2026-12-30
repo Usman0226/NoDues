@@ -110,9 +110,12 @@ export const getPendingApprovals = async (req, res, next) => {
     );
     andConditions.push({ batchId: { $in: targetBatchObjectIds } });
 
-    // ── Faculty vs HOD-Department Filter ────────────────────────────────────
+    // ── Faculty vs HOD-Department vs Admin Filter ───────────────────────────
     // Priority 1: Explicit facultyId filter (for HoDs acting as Faculty or Admin views)
     if (facultyId) {
+        if (!mongoose.Types.ObjectId.isValid(facultyId)) {
+            return next(new ErrorResponse('Invalid facultyId parameter', 400, 'VAL_001'));
+        }
         const targetId = new mongoose.Types.ObjectId(facultyId);
         // Permission check: only HOD/Admin/AO can view others
         const isAuthorized = req.user.role === 'admin' || req.user.role === 'hod' || req.user.role === 'ao' || facultyId === req.user.userId;
@@ -123,7 +126,11 @@ export const getPendingApprovals = async (req, res, next) => {
             andConditions.push({ facultyId: targetId });
         }
     } 
-    // Priority 2: Standard HOD/AO departmental view
+    // Priority 2: System Admin institution-wide view
+    else if (req.user.role === 'admin') {
+        // No facultyId restriction — Admin sees all matching pending records
+    }
+    // Priority 3: Standard HOD/AO departmental view
     else if ((req.user.role === 'hod' || req.user.role === 'ao') && myDeptBatchIds.length > 0) {
         // Ensure myDeptBatchIds are also ObjectIds
         const myDeptBatchObjectIds = myDeptBatchIds.map(id => 
@@ -139,7 +146,7 @@ export const getPendingApprovals = async (req, res, next) => {
             ]
         });
     } 
-    // Priority 3: Standard Faculty view
+    // Priority 4: Standard Faculty view
     else {
         andConditions.push({ facultyId: new mongoose.Types.ObjectId(userId) });
     }
@@ -302,8 +309,11 @@ export const getApprovalHistory = async (req, res, next) => {
       }
     }
 
-    // ── Faculty vs HOD-Department Filter ────────────────────────────────────
+    // ── Role Scope & Faculty Filter ────────────────────────────────────────
     if (facultyId) {
+        if (!mongoose.Types.ObjectId.isValid(facultyId)) {
+            return next(new ErrorResponse('Invalid facultyId parameter', 400, 'VAL_001'));
+        }
         const targetId = new mongoose.Types.ObjectId(facultyId);
         const isAuthorized = req.user.role === 'admin' || req.user.role === 'hod' || req.user.role === 'ao' || facultyId === req.user.userId;
         
@@ -312,8 +322,9 @@ export const getApprovalHistory = async (req, res, next) => {
         } else {
             andConditions.push({ facultyId: targetId });
         }
-    } 
-    else if ((req.user.role === 'hod' || req.user.role === 'ao') && myDeptBatchIds.length > 0) {
+    } else if (req.user.role === 'admin') {
+       // System Admin has institution-wide visibility across all faculty & batches
+    } else if ((req.user.role === 'hod' || req.user.role === 'ao') && myDeptBatchIds.length > 0) {
        andConditions.push({
            $or: [
                { facultyId: new mongoose.Types.ObjectId(userId) },
@@ -349,14 +360,16 @@ export const getApprovalHistory = async (req, res, next) => {
 
     const query = { $and: andConditions };
 
-    const skip = (Number(page) - 1) * Number(limit);
+    const safePage = Math.max(Number(page) || 1, 1);
+    const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
+    const skip = (safePage - 1) * safeLimit;
     const [approvals, total] = await Promise.all([
       NodueApproval.find(query)
         .select('_id batchId studentRollNo studentName subjectName approvalType roleTag action dueType remarks actionedAt itemTypeId itemTypeName itemCode facultyId')
         .populate('facultyId', 'name')
-        .sort({ actionedAt: -1 })
+        .sort({ actionedAt: -1, _id: -1 })
         .skip(skip)
-        .limit(Number(limit))
+        .limit(safeLimit)
         .lean(),
       NodueApproval.countDocuments(query),
     ]);
@@ -388,7 +401,7 @@ export const getApprovalHistory = async (req, res, next) => {
           approvalType:  a.approvalType,
           roleTag:       a.roleTag,
           action:        a.action,
-          facultyId:     a.facultyId?._id || a.facultyId,
+          facultyId:     a.facultyId?._id || a.facultyId || null,
           facultyName:   a.facultyId?.name || null,
           dueType:       a.dueType ?? null,
           remarks:       a.remarks ?? null,
@@ -396,8 +409,8 @@ export const getApprovalHistory = async (req, res, next) => {
         };
       }),
       pagination: {
-        page: Number(page), limit: Number(limit), total,
-        pages: Math.ceil(total / Number(limit)),
+        page: safePage, limit: safeLimit, total,
+        pages: Math.ceil(total / safeLimit),
       },
     });
   } catch (err) {
