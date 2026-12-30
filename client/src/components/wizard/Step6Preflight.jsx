@@ -245,13 +245,13 @@ const Step6Preflight = ({
             <div>
               <h3 className="text-xs sm:text-sm font-black tracking-tight text-navy">
                 {readyForInitiation
-                  ? `Verification Passed — ${classTitle} is Ready for Launch`
-                  : 'Setup Saved — Items Pending Before Launch'}
+                  ? `Ready to Start — ${classTitle}`
+                  : 'Setup Saved — Items Needed Before Starting'}
               </h3>
               <p className="text-xs text-slate-600 font-medium mt-0.5">
                 {readyForInitiation
-                  ? 'All mandatory requirements (students, subjects, and class teacher) are configured.'
-                  : 'Resolve pending items below now, or save and finish from the Class Page later.'}
+                  ? 'Students, subjects, and the class teacher are all set.'
+                  : 'Complete the missing items below now, or save and finish later from the Class page.'}
               </p>
             </div>
           </div>
@@ -284,14 +284,14 @@ const Step6Preflight = ({
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-300/80 px-2 py-0.5 rounded-full">
-                    <Clock size={10} /> Deferred
+                    <Clock size={10} /> Not Added
                   </span>
                 )}
               </div>
               <p className="text-xs font-bold text-navy">{studentsCheck.message}</p>
               {!studentsCheck.passed && (
                 <p className="text-[11px] text-slate-600 font-medium mt-1 leading-relaxed">
-                  Import Excel/CSV here, or add/promote students later on the Class page.
+                  Upload Excel/CSV now, or add students later on the Class page.
                 </p>
               )}
             </div>
@@ -303,7 +303,7 @@ const Step6Preflight = ({
                   onClick={() => onNavigateToStep(1)}
                   className="text-[11px] font-bold text-indigo-700 hover:text-indigo-900 inline-flex items-center gap-1 cursor-pointer"
                 >
-                  Import Students (Step 2) →
+                  Add Students (Step 2) →
                 </button>
               </div>
             )}
@@ -397,7 +397,7 @@ const Step6Preflight = ({
             <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-black text-navy">
-                  Verified Section & Curriculum Summary
+                  Class & Subjects Summary
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-100 text-indigo-900 border border-indigo-300/80">
                   {subjectAssignments.length} Subjects
@@ -532,7 +532,7 @@ const Step6Preflight = ({
             onClick={handleProceed}
             className="w-full sm:w-auto"
           >
-            <span>Proceed to Launch Clearance</span>
+            <span>Continue to Start No-Dues</span>
             <ArrowRight size={13} />
           </Button>
         </div>

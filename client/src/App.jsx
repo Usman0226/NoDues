@@ -265,7 +265,7 @@ const AppContent = () => {
               path="/admin/setup"
               element={
                 <ProtectedRoute allowedRoles={[ROLES.ADMIN, ROLES.HOD]}>
-                  <React.Suspense fallback={<PageSpinner message="Loading Setup Wizard..." />}>
+                  <React.Suspense fallback={<PageSpinner message="Loading Setup..." />}>
                     <SetupWizard />
                   </React.Suspense>
                 </ProtectedRoute>
@@ -287,7 +287,7 @@ const AppContent = () => {
               path="/hod/setup"
               element={
                 <ProtectedRoute allowedRoles={[ROLES.ADMIN, ROLES.HOD]}>
-                  <React.Suspense fallback={<PageSpinner message="Loading Setup Wizard..." />}>
+                  <React.Suspense fallback={<PageSpinner message="Loading Setup..." />}>
                     <SetupWizard />
                   </React.Suspense>
                 </ProtectedRoute>

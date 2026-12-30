@@ -216,10 +216,10 @@ const Step4Mentors = ({
             </div>
             <div className="space-y-1">
               <h3 className="text-sm font-black text-navy">
-                Mentor Allocation Deferred
+                Skipped — No Students Yet
               </h3>
               <p className="text-xs text-zinc-600 leading-relaxed">
-                No students are enrolled in <strong>{classTitle}</strong> yet because student import was skipped in Step 2.
+                No students have been added to <strong>{classTitle}</strong> yet because Step 2 was skipped.
               </p>
             </div>
             <div className="p-3 rounded-xl bg-white border border-indigo-100 text-left text-xs text-zinc-600 space-y-1">
@@ -282,7 +282,7 @@ const Step4Mentors = ({
                 className="border-indigo-200 text-indigo-700 hover:bg-indigo-50"
               >
                 <Sparkles size={12} className="text-indigo-600" />
-                <span>Auto-Distribute ({unassignedCount})</span>
+                <span>Auto-Assign All ({unassignedCount})</span>
               </Button>
             )}
 
@@ -303,9 +303,9 @@ const Step4Mentors = ({
         {showUploader && (
           <WizardImportPanel
             type="mentors"
-            title="Import Mentor Mapping (Excel / CSV)"
+            title="Upload Student-Mentor List (Excel / CSV)"
             columns={MENTOR_COLUMNS}
-            dropLabel="Drop Mentor Mapping File"
+            dropLabel="Drop Student-Mentor File"
             onPreview={previewMentors}
             onCommit={handleCommitMentors}
             onDirtyChange={onDirtyChange}

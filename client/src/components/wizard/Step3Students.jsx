@@ -136,16 +136,16 @@ const Step3Students = ({
                 </span>
                 {enrolledCount > 0 ? (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
-                    <CheckCircle2 size={11} /> Roster Ready
+                    <CheckCircle2 size={11} /> List Ready
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/60">
-                    Optional Right Now
+                    Optional
                   </span>
                 )}
               </div>
               <p className="text-xs text-zinc-500 mt-0.5">
-                Target Section: <strong className="text-navy">{classTitle}</strong> · Semester {targetClass?.semester || 1}
+                Class: <strong className="text-navy">{classTitle}</strong> · Semester {targetClass?.semester || 1}
               </p>
             </div>
           </div>
@@ -158,7 +158,7 @@ const Step3Students = ({
               onClick={() => setShowUploader((prev) => !prev)}
             >
               <Upload size={12} />
-              <span>{showUploader ? 'Hide Importer' : 'Import More'}</span>
+              <span>{showUploader ? 'Hide Uploader' : 'Add More Students'}</span>
             </Button>
           )}
         </div>
@@ -169,9 +169,9 @@ const Step3Students = ({
             <div className="lg:col-span-7">
               <WizardImportPanel
                 type="students"
-                title="Import Student Roster (Excel / CSV)"
+                title="Upload Student List (Excel / CSV)"
                 columns={STUDENT_COLUMNS}
-                dropLabel="Drop Student Spreadsheet (.xlsx, .xls, .csv)"
+                dropLabel="Drop Student Excel or CSV File"
                 onPreview={handlePreviewStudents}
                 onCommit={handleCommitStudents}
                 onDirtyChange={onDirtyChange}
@@ -183,17 +183,17 @@ const Step3Students = ({
                 <Info size={16} className="text-indigo-700 shrink-0 mt-0.5" />
                 <div>
                   <h3 className="text-xs font-black uppercase tracking-wider text-navy">
-                    Excel Sheet Not Ready Yet?
+                    File Not Ready Yet?
                   </h3>
                   <p className="text-xs text-slate-700 mt-1 leading-relaxed">
-                    You can safely <strong>skip this step</strong> now and finish configuring mentors, electives, and class details.
+                    You can <strong>skip this step</strong> now and finish setting up mentors, electives, and class details.
                   </p>
                 </div>
               </div>
 
               <div className="space-y-2 pt-1">
                 <p className="text-[10px] font-black uppercase tracking-wider text-indigo-900">
-                  Where to enroll students later:
+                  Where to add students later:
                 </p>
                 <div className="p-2.5 rounded-xl bg-white border border-slate-300/90 text-xs text-slate-800 space-y-1">
                   <p className="font-bold text-navy flex items-center gap-1.5">
@@ -201,19 +201,19 @@ const Step3Students = ({
                     <span>{classLocationHint}</span>
                   </p>
                   <p className="text-[11px] text-slate-600 font-medium">
-                    Supports Excel/CSV import, individual <strong>Add Student</strong>, or <strong>Promote Section</strong> from a previous semester.
+                    Upload an Excel/CSV file, click <strong>Add Student</strong>, or <strong>Promote</strong> students from a previous semester.
                   </p>
                 </div>
                 <div className="p-2.5 rounded-xl bg-white border border-slate-300/90 text-xs text-slate-800 space-y-0.5">
                   <p className="font-bold text-navy">Sidebar → Management → Students</p>
                   <p className="text-[11px] text-slate-600 font-medium">
-                    Bulk import students across any class once your sheet matches the template.
+                    Upload students for any class anytime.
                   </p>
                 </div>
               </div>
 
               <p className="text-[11px] text-amber-950 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 font-semibold">
-                Note: Launching an active clearance batch requires at least 1 student enrolled in the class.
+                Note: Starting No-Dues clearance requires at least 1 student in the class.
               </p>
             </div>
           </div>
@@ -235,7 +235,7 @@ const Step3Students = ({
             <div className="space-y-2">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <h3 className="text-xs font-black uppercase tracking-wider text-navy">
-                  Enrolled Roster ({filteredStudents.length} of {enrolledCount})
+                  Students ({filteredStudents.length} of {enrolledCount})
                 </h3>
                 <div className="relative w-full sm:w-64">
                   <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />

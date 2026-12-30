@@ -44,7 +44,7 @@ const ROUTE_DEFINITIONS = [
       { label: 'Student Clearance Audit', isCurrent: true }
   ]},
   { pattern: '/admin/setup', end: true, getCrumbs: () => [
-      { label: 'Setup Wizard', path: '/admin/setup', isCurrent: true }
+      { label: 'Setup', path: '/admin/setup', isCurrent: true }
   ]},
   { pattern: '/admin/co-curricular', end: true, getCrumbs: () => [
       { label: 'Co-Curricular Events', path: '/admin/co-curricular', isCurrent: true }

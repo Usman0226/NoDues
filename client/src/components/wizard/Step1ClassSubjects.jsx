@@ -429,15 +429,15 @@ const Step1ClassSubjects = ({
 
       if (inspData.pageCount > 1) {
         toast.success(
-          `Detected ${inspData.pageCount} sections (${validPageNums.length} ready to provision). Previewing ${
-            inspData.pages?.[targetPage - 1]?.displayName || `Section ${targetPage}`
+          `Found ${inspData.pageCount} classes (${validPageNums.length} ready to import). Showing ${
+            inspData.pages?.[targetPage - 1]?.displayName || `Class ${targetPage}`
           }.`
         );
       }
     } catch (err) {
       const msg =
         err?.message ||
-        'Could not inspect PDF structure. Scanned image PDFs without extractable text cannot be parsed automatically — try another PDF or switch to Manual Setup.';
+        'Could not read this PDF. Scanned image PDFs without selectable text cannot be read automatically — try another PDF or switch to Manual Setup.';
       setParseError(msg);
       toast.error('Failed to read timetable PDF');
     } finally {
@@ -536,9 +536,9 @@ const Step1ClassSubjects = ({
       onDirtyChange?.(false);
       queryClient.invalidateQueries({ queryKey: ['class'] });
       queryClient.invalidateQueries({ queryKey: ['wizard', 'all-classes'] });
-      toast.success(`Provisioned ${data.provisionedCount || data.sections?.length || 0} sections!`);
+      toast.success(`Saved ${data.provisionedCount || data.sections?.length || 0} classes!`);
     } catch (err) {
-      toast.error(err?.message || 'Failed to batch provision sections.');
+      toast.error(err?.message || 'Failed to import all classes.');
     } finally {
       setIsBatchImporting(false);
     }
@@ -559,7 +559,7 @@ const Step1ClassSubjects = ({
         classTeacherId: sec.classTeacher?._id || null,
       },
       provisionedClasses: allProvisioned,
-      summary: `${classDisplayName} · Sem ${sec.semester} · ${sec.subjectCount} subjects provisioned`,
+      summary: `${classDisplayName} · Sem ${sec.semester} · ${sec.subjectCount} subjects saved`,
       completedTimetable: true,
     });
   };
@@ -667,7 +667,7 @@ const Step1ClassSubjects = ({
         const provisionedSections = data.sections || [];
         const skippedPages = data.skippedPages || [];
         if (provisionedSections.length === 0) {
-          toast.error('No valid sections could be provisioned from the selection.');
+          toast.error('No valid classes could be saved from the selection.');
           setIsSubmitting(false);
           return;
         }
@@ -775,7 +775,7 @@ const Step1ClassSubjects = ({
         });
       }
 
-      toast.success(`Configured ${counts.matched + counts.flagged} active subjects for ${classDisplayName}!`);
+      toast.success(`Saved ${counts.matched + counts.flagged} active subjects for ${classDisplayName}!`);
       queryClient.invalidateQueries({ queryKey: ['class'] });
       queryClient.invalidateQueries({ queryKey: ['wizard', 'all-classes'] });
       onDirtyChange?.(false);
@@ -874,16 +874,16 @@ const Step1ClassSubjects = ({
 
       if (manualSource === 'master' && masterClass) {
         await cloneClassSubjects(targetClsId, masterClass._id);
-        toast.success(`Inherited Master Syllabus for Semester ${sectionForm.semester}!`);
+        toast.success(`Copied department syllabus for Semester ${sectionForm.semester}!`);
       } else if (manualSource === 'clone' && cloneSourceClassId) {
         await cloneClassSubjects(targetClsId, cloneSourceClassId);
-        toast.success('Copied subjects from source section!');
+        toast.success('Copied subjects from the selected class!');
       }
 
       const refreshed = await getClass(targetClsId);
       const finalClass = refreshed?.data || refreshed || targetClassObj;
       const classDisplayName = formatSectionDisplayName(finalClass.name, finalClass.semester);
-      toast.success(`Class ${classDisplayName} configured!`);
+      toast.success(`Class ${classDisplayName} saved!`);
       queryClient.invalidateQueries({ queryKey: ['class'] });
       queryClient.invalidateQueries({ queryKey: ['wizard', 'all-classes'] });
       onDirtyChange?.(false);
@@ -965,7 +965,7 @@ const Step1ClassSubjects = ({
                 className="h-7 px-2.5 rounded-lg border border-indigo-300 bg-indigo-50 text-indigo-900 hover:bg-indigo-100 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Sparkles size={12} className="text-indigo-700" />
-                <span>Batch Provision ({inspection.pageCount})</span>
+                <span>Import All ({inspection.pageCount})</span>
               </button>
             )}
 
@@ -992,20 +992,20 @@ const Step1ClassSubjects = ({
                   <FileDropzone
                     onFileSelect={handleFileDrop}
                     accept=".pdf,application/pdf"
-                    title="Upload New Timetable PDF"
-                    subtitle="Replace or re-extract subjects & class teacher from an institutional PDF."
+                    title="Upload a New Timetable PDF"
+                    subtitle="Replace or update subjects and class teacher from a timetable PDF."
                     loading={isInspecting}
                     isProcessing={isInspecting}
                     icon={FileText}
                   />
                   <div className="flex items-center justify-between gap-2 px-1 text-xs text-zinc-500">
-                    <span>Need to clone Master Syllabus?</span>
+                    <span>Want to copy a saved syllabus?</span>
                     <button
                       type="button"
                       onClick={() => setActiveTab('manual')}
                       className="font-bold text-indigo-600 hover:text-indigo-800 underline"
                     >
-                      Manual / Master Setup
+                      Use Manual Setup
                     </button>
                   </div>
                 </div>
@@ -1014,7 +1014,7 @@ const Step1ClassSubjects = ({
                   <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 block">
-                        Configured Section Curriculum
+                        Saved Class Subjects
                       </span>
                       <h4 className="text-sm font-black text-navy">
                         {formatSectionDisplayName(sectionForm.name, sectionForm.semester)} · Sem {sectionForm.semester}
@@ -1068,14 +1068,14 @@ const Step1ClassSubjects = ({
                   <FileDropzone
                     onFileSelect={handleFileDrop}
                     accept=".pdf,application/pdf"
-                    title="Drop Institutional Timetable PDF Here"
-                    subtitle="Automatically extracts all sections, semesters, class teachers, electives, and curriculum."
+                    title="Upload Timetable PDF"
+                    subtitle="Automatically reads classes, semesters, class teachers, electives, and subjects."
                     loading={isInspecting}
                     isProcessing={isInspecting}
                     icon={FileText}
                   />
                   <p className="text-center text-xs text-slate-600 font-medium">
-                    Prefer configuring manually or inheriting from a master syllabus?{' '}
+                    Prefer setting it up manually or copying a saved syllabus?{' '}
                     <button
                       type="button"
                       onClick={() => setActiveTab('manual')}
@@ -1094,7 +1094,7 @@ const Step1ClassSubjects = ({
             <div className="p-6">
               <StepTableSkeleton rows={6} />
               <p className="text-center pt-3 text-xs font-semibold text-indigo-700 animate-pulse">
-                Extracting timetable schedule, matching registered faculty & verifying subjects...
+                Reading timetable schedule, matching faculty and subjects...
               </p>
             </div>
           )}
@@ -1106,7 +1106,7 @@ const Step1ClassSubjects = ({
                 <div className="flex items-start gap-3">
                   <AlertTriangle size={20} className="text-amber-600 shrink-0 mt-0.5" />
                   <div className="space-y-1">
-                    <p className="text-sm font-black text-amber-950">Could Not Extract Timetable Subjects</p>
+                    <p className="text-sm font-black text-amber-950">Could Not Read Timetable Subjects</p>
                     <p className="text-amber-800 leading-relaxed">{parseError}</p>
                   </div>
                 </div>
@@ -1374,7 +1374,7 @@ const Step1ClassSubjects = ({
                 <div className="px-4 sm:px-5 py-2 border-b border-slate-200 bg-white flex flex-wrap sm:flex-nowrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="text-xs font-extrabold text-navy whitespace-nowrap">
-                      Curriculum ({counts.matched + counts.flagged} active)
+                      Subjects ({counts.matched + counts.flagged} active)
                     </span>
                     {extractedRows.some((r) => r.status !== 'excluded' && r.isElective) && (
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-900 border border-indigo-200 whitespace-nowrap">
@@ -1592,7 +1592,7 @@ const Step1ClassSubjects = ({
               {manualMode === 'existing' ? (
                 <div>
                   <label className="block text-[10px] font-black uppercase tracking-wider text-slate-700 mb-1">
-                    Operational Section *
+                    Existing Class *
                   </label>
                   <select
                     value={manualSelectedClassId}
@@ -1611,7 +1611,7 @@ const Step1ClassSubjects = ({
                     }}
                     className="w-full h-9 px-3 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900 hover:border-slate-400 focus:outline-none focus:border-navy focus:ring-2 focus:ring-navy/15"
                   >
-                    <option value="">-- Choose an existing section --</option>
+                    <option value="">-- Choose an existing class --</option>
                     {operationalClasses.map((cls) => (
                       <option key={cls._id} value={cls._id}>
                         {formatSectionDisplayName(cls.name, cls.semester)} (Sem {cls.semester || 1})
@@ -1666,7 +1666,7 @@ const Step1ClassSubjects = ({
 
               <div>
                 <label className="block text-[10px] font-black uppercase tracking-wider text-slate-700 mb-1">
-                  Class Teacher (Can also assign in Review step)
+                  Class Teacher (or assign later in Review)
                 </label>
                 <select
                   value={sectionForm.classTeacherId}
@@ -1687,7 +1687,7 @@ const Step1ClassSubjects = ({
             <div className="lg:col-span-6 p-4 rounded-2xl border border-slate-300/90 bg-slate-50/90 space-y-3">
               <div className="pb-2.5 border-b border-slate-200">
                 <h3 className="text-xs font-black uppercase tracking-wider text-navy">
-                  2. Curriculum Setup Source
+                  2. How to Add Subjects
                 </h3>
               </div>
 
@@ -1710,12 +1710,12 @@ const Step1ClassSubjects = ({
                     />
                     <div>
                       <span className="text-xs font-black text-navy block">
-                        Inherit Master Syllabus (Recommended)
+                        Use Department Syllabus (Recommended)
                       </span>
                       <span className="text-[11px] text-slate-700 mt-0.5 block">
                         {masterClass
-                          ? `Semester ${sectionForm.semester} Master Syllabus has ${masterClass.subjectAssignments?.length || 0} subjects.`
-                          : `No master syllabus found for Semester ${sectionForm.semester} — you can add subjects on the Class page later.`}
+                          ? `Semester ${sectionForm.semester} syllabus has ${masterClass.subjectAssignments?.length || 0} subjects.`
+                          : `No saved syllabus found for Semester ${sectionForm.semester} — you can add subjects on the Class page later.`}
                       </span>
                     </div>
                   </div>
@@ -1738,9 +1738,9 @@ const Step1ClassSubjects = ({
                       className="mt-0.5 text-indigo-600 focus:ring-indigo-500"
                     />
                     <div>
-                      <span className="text-xs font-black text-navy block">Copy from Existing Section</span>
+                      <span className="text-xs font-black text-navy block">Copy from Another Class</span>
                       <span className="text-[11px] text-slate-700 mt-0.5 block">
-                        Replicate subjects from another section in Semester {sectionForm.semester}.
+                        Copy subjects from another class in Semester {sectionForm.semester}.
                       </span>
                     </div>
                   </div>
@@ -1763,9 +1763,9 @@ const Step1ClassSubjects = ({
                       className="mt-0.5 text-indigo-600 focus:ring-indigo-500"
                     />
                     <div>
-                      <span className="text-xs font-black text-navy block">Configure Subjects Later</span>
+                      <span className="text-xs font-black text-navy block">Add Subjects Later</span>
                       <span className="text-[11px] text-slate-700 mt-0.5 block">
-                        Create/select section now and map subjects later from the Class Details page.
+                        Create or select the class now and add subjects later from the Class page.
                       </span>
                     </div>
                   </div>
@@ -1774,14 +1774,14 @@ const Step1ClassSubjects = ({
                 {manualSource === 'clone' && (
                   <div className="pt-1">
                     <label className="block text-[10px] font-black uppercase tracking-wider text-slate-700 mb-1">
-                      Source Section
+                      Copy From Class
                     </label>
                     <select
                       value={cloneSourceClassId}
                       onChange={(e) => setCloneSourceClassId(e.target.value)}
                       className="w-full h-9 px-3 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900 hover:border-slate-400 focus:outline-none focus:border-navy focus:ring-2 focus:ring-navy/15"
                     >
-                      <option value="">-- Choose source section --</option>
+                      <option value="">-- Choose a class --</option>
                       {operationalClasses
                         .filter((c) => Number(c.semester) === Number(sectionForm.semester) && c._id !== manualSelectedClassId)
                         .map((c) => (
@@ -1808,7 +1808,7 @@ const Step1ClassSubjects = ({
                 <strong className="text-navy font-black">{counts.matched + counts.flagged}</strong>
                 {hasMultiPages && selectedPageNumbers.length > 1 && (
                   <span className="text-indigo-800 font-bold ml-2">
-                    · Provisioning {selectedPageNumbers.length} selected sections + Master Syllabi
+                    · Saving {selectedPageNumbers.length} selected classes & subjects
                   </span>
                 )}
                 {counts.flagged > 0 && (
@@ -1837,7 +1837,7 @@ const Step1ClassSubjects = ({
           ) : (
             <>
               <span className="text-xs text-slate-700 font-medium">
-                Subjects and students can always be refined afterward on the Class page.
+                You can always edit subjects and students later on the Class page.
               </span>
               <Button
                 type="button"
@@ -1856,11 +1856,11 @@ const Step1ClassSubjects = ({
         </div>
       )}
 
-      {/* Batch Provisioning Modal */}
+      {/* Import All Classes Modal */}
       <Modal
         isOpen={batchModalOpen}
         onClose={() => setBatchModalOpen(false)}
-        title="Batch Provision All Sections"
+        title="Import All Classes"
         size="lg"
       >
         <div className="space-y-4">
@@ -1869,16 +1869,16 @@ const Step1ClassSubjects = ({
               <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200/60 text-xs text-indigo-900 space-y-2">
                 <p className="font-bold flex items-center gap-1.5 text-sm text-indigo-950">
                   <Sparkles size={16} className="text-indigo-600" />
-                  <span>Import All Sections from Timetable PDF</span>
+                  <span>Import All Classes from Timetable PDF</span>
                 </p>
                 <p>
-                  This PDF contains <strong>{inspection?.pageCount} section pages</strong> across{' '}
+                  This PDF has <strong>{inspection?.pageCount} class pages</strong> across{' '}
                   <strong>{Object.keys(groupedPages).length} semesters</strong>.
                 </p>
                 <ul className="list-disc pl-5 space-y-1">
-                  <li>Create or match all {inspection?.pageCount} section classes.</li>
-                  <li>Assign detected class teachers to their sections.</li>
-                  <li>Save extracted curriculum subjects and hydrate Master Syllabi.</li>
+                  <li>Create or update all {inspection?.pageCount} classes.</li>
+                  <li>Assign the detected class teacher to each class.</li>
+                  <li>Save all subjects and update the department syllabus.</li>
                 </ul>
               </div>
 
@@ -1895,7 +1895,7 @@ const Step1ClassSubjects = ({
                   className="w-full sm:w-auto"
                 >
                   <Sparkles size={14} />
-                  <span>Start Batch Provisioning</span>
+                  <span>Import All Classes</span>
                 </Button>
               </div>
             </>
@@ -1905,10 +1905,10 @@ const Step1ClassSubjects = ({
                 <div className="flex items-center gap-2">
                   <CheckCircle size={18} className="text-emerald-600" />
                   <h4 className="text-sm font-bold">
-                    Successfully Provisioned {batchResult.provisionedCount} Sections!
+                    Added & Updated {batchResult.provisionedCount} Classes!
                   </h4>
                 </div>
-                <p>All classes, subjects, and Master Curriculum blueprints are saved.</p>
+                <p>All classes and subjects have been saved.</p>
               </div>
 
               <div>

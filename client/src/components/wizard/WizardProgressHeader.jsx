@@ -21,11 +21,11 @@ export const WizardStepRail = ({
 
   return (
     <aside
-      aria-label="Wizard Workflow Steps"
+      aria-label="Setup Steps"
       className="lg:w-[252px] xl:w-[268px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 bg-slate-100/85 flex flex-col justify-between"
     >
       {/* Mobile Compact Horizontal Stepper */}
-      <nav aria-label="Wizard Steps" className="lg:hidden flex items-center gap-1.5 overflow-x-auto px-3 py-2.5">
+      <nav aria-label="Setup Steps" className="lg:hidden flex items-center gap-1.5 overflow-x-auto px-3 py-2.5">
         {STEPS_CONFIG.map((step, idx) => {
           const isCompleted = completedStepIds.includes(step.id);
           const isSkipped = skippedStepIds.includes(step.id);
@@ -62,14 +62,14 @@ export const WizardStepRail = ({
       <div className="hidden lg:flex flex-col gap-3 p-4">
         <div className="flex items-center justify-between px-1">
           <span className="text-[11px] font-extrabold uppercase tracking-widest text-slate-700">
-            Workflow
+            Steps
           </span>
           <span className="text-[11px] font-bold text-slate-700 tabular-nums">
             {completedCount}/{STEPS_CONFIG.length}
           </span>
         </div>
 
-        <nav aria-label="Wizard Steps" className="space-y-1.5">
+        <nav aria-label="Setup Steps" className="space-y-1.5">
           {STEPS_CONFIG.map((step, idx) => {
             const isCompleted = completedStepIds.includes(step.id);
             const isSkipped = skippedStepIds.includes(step.id);
@@ -77,11 +77,11 @@ export const WizardStepRail = ({
             const isUnlocked = isCompleted || isActive || idx <= furthestUnlockedIndex;
 
             const statusLabel = isActive
-              ? 'Active'
+              ? 'Current'
               : isSkipped
-              ? 'Deferred'
+              ? 'Skipped'
               : isCompleted
-              ? 'Completed'
+              ? 'Done'
               : step.optional
               ? 'Optional'
               : 'Required';
@@ -156,7 +156,7 @@ export const WizardStepRail = ({
           <div className="p-3 rounded-xl bg-white border border-slate-300/90 shadow-2xs space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-600">
-                Active Focus
+                Selected Class
               </span>
               {provisionedClasses.length > 1 && (
                 <span className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-800">
@@ -171,7 +171,7 @@ export const WizardStepRail = ({
           </div>
         ) : (
           <p className="text-[11px] font-medium text-slate-700 leading-relaxed px-1">
-            Drop an institutional timetable PDF to auto-provision every section, subject, and master syllabus in one pass.
+            Upload a timetable PDF to create classes and subjects automatically in one step.
           </p>
         )}
       </div>
@@ -206,7 +206,7 @@ const WizardProgressHeader = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="min-w-0 flex flex-wrap items-center gap-x-3 gap-y-1">
           <h1 className="text-lg sm:text-xl font-black text-navy tracking-tight leading-none">
-            Class Setup Wizard
+            Setup
           </h1>
           {isHod && (
             <span
@@ -234,7 +234,7 @@ const WizardProgressHeader = ({
                 {provisionedClasses.length} Sections
               </span>
               <select
-                aria-label="Switch active provisioned section"
+                aria-label="Switch active class"
                 value={selectedClass?._id || ''}
                 onChange={(e) => onSwitchClass?.(e.target.value)}
                 className="bg-transparent text-xs font-bold text-navy focus:outline-none cursor-pointer pr-1"
@@ -286,7 +286,7 @@ const WizardProgressHeader = ({
         aria-valuenow={currentStep.number}
         aria-valuemin={1}
         aria-valuemax={totalSteps}
-        aria-label={`Wizard progress: step ${currentStep.number} of ${totalSteps}`}
+        aria-label={`Setup progress: step ${currentStep.number} of ${totalSteps}`}
         className="h-1 w-full bg-slate-200 rounded-full overflow-hidden"
       >
         <div

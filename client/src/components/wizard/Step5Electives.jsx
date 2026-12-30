@@ -68,11 +68,11 @@ const Step5Electives = ({
               <div className="flex items-start gap-2.5">
                 <Info size={16} className="text-indigo-600 shrink-0 mt-0.5" aria-hidden="true" />
                 <div className="text-xs text-indigo-950 leading-relaxed space-y-1">
-                  <p className="font-bold">Elective Subject Mapping</p>
+                  <p className="font-bold">Elective Subjects</p>
                   <p className="text-indigo-900/80">
                     {isHigherSem
-                      ? `Semester ${semester} often includes open or professional electives. Upload an elective allocation sheet if ready, or skip and map them later.`
-                      : `Semester ${semester} typically follows a core curriculum without student-specific electives. You can proceed straight to Review.`}
+                      ? `Semester ${semester} often has elective subjects. Upload your elective sheet if ready, or skip and assign them later.`
+                      : `Semester ${semester} normally has common subjects with no separate student electives. You can move straight to Review.`}
                   </p>
                 </div>
               </div>
@@ -111,9 +111,9 @@ const Step5Electives = ({
             <div className="lg:col-span-7">
               <WizardImportPanel
                 type="electives"
-                title="Upload Elective Allocations"
+                title="Upload Elective List"
                 columns={ELECTIVE_COLUMNS}
-                dropLabel="Drop Elective Mapping Spreadsheet (.xlsx, .xls, .csv)"
+                dropLabel="Drop Elective File (.xlsx, .xls, .csv)"
                 onPreview={previewElectives}
                 onCommit={handleCommitElectives}
                 onDirtyChange={onDirtyChange}
@@ -138,7 +138,7 @@ const Step5Electives = ({
               onClick={handleSkip}
               className="!text-slate-800 !border-slate-300 !bg-white hover:!bg-slate-50"
             >
-              Skip / No Electives
+              Skip for Now
             </Button>
           )}
           <Button

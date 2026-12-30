@@ -51,7 +51,7 @@ const SetupWizard = () => {
       ...(isHod
         ? [{ label: 'Academic Groups', path: '/hod/classes' }]
         : [{ label: 'Departments', path: '/admin/departments' }]),
-      { label: 'Class Setup Wizard', isCurrent: true },
+      { label: 'Setup', isCurrent: true },
     ];
     setBreadcrumbs(crumbs);
   }, [setBreadcrumbs, isHod]);
@@ -293,7 +293,7 @@ const SetupWizard = () => {
     setSkippedSteps([]);
     setActiveStepIndex(0);
     setIsDirty(false);
-    announce('Wizard reset. Ready to configure a new class.');
+    announce('Setup reset. Ready to set up a new class.');
   };
 
   if (flagLoading) {
@@ -317,8 +317,8 @@ const SetupWizard = () => {
         return (
           <StepContainer
             stepId="class_info"
-            title="Class & Subjects Setup"
-            subtitle="Drop institutional timetable PDF to auto-detect section, semester, class teacher & subjects, or configure manually."
+            title="Class & Subjects"
+            subtitle="Upload a timetable PDF to fill in the class, semester, teacher, and subjects — or enter them manually."
           >
             <Step1ClassSubjects
               user={user}
@@ -334,9 +334,9 @@ const SetupWizard = () => {
         return (
           <StepContainer
             stepId="students"
-            title="Enrolled Students"
-            subtitle="Import student roster via Excel/CSV, or skip this step and enroll students anytime later."
-            badge="Optional Now"
+            title="Students"
+            subtitle="Upload an Excel or CSV student list, or skip this and add students anytime later."
+            badge="Optional"
           >
             <Step3Students
               classId={classId}
@@ -352,8 +352,8 @@ const SetupWizard = () => {
         return (
           <StepContainer
             stepId="mentors"
-            title="Mentor Faculty Allocation"
-            subtitle="Assign mentors individually, auto-distribute across faculty, or skip and bulk-assign later."
+            title="Assign Mentors"
+            subtitle="Assign faculty mentors to students one by one or evenly, or skip and do this later."
             badge="Optional"
           >
             <Step4Mentors
@@ -370,8 +370,8 @@ const SetupWizard = () => {
         return (
           <StepContainer
             stepId="electives"
-            title="Elective Subject Mapping"
-            subtitle="Map student electives from spreadsheet if applicable, or skip cleanly to review."
+            title="Elective Subjects"
+            subtitle="Upload an elective spreadsheet if needed, or skip straight to Review."
             badge="Optional"
           >
             <Step5Electives
@@ -388,8 +388,8 @@ const SetupWizard = () => {
         return (
           <StepContainer
             stepId="preflight"
-            title="Review & Pre-Flight Check"
-            subtitle="Verify students, subjects, and class teacher readiness before launching clearance."
+            title="Review"
+            subtitle="Check students, subjects, and class teacher details before starting No-Dues."
           >
             <Step6Preflight
               classId={classId}
@@ -408,8 +408,8 @@ const SetupWizard = () => {
         return (
           <StepContainer
             stepId="initiation"
-            title="Launch Clearance Cycle"
-            subtitle="Final confirmation to activate the official No-Due clearance cycle for this section."
+            title="Start No-Dues Clearance"
+            subtitle="Confirm and start No-Dues clearance for this class."
           >
             <Step7Initiation
               classId={classId}

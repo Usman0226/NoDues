@@ -104,13 +104,13 @@ const Step7Initiation = ({
 
           <div className="space-y-1.5">
             <span className="inline-flex items-center text-[10px] font-black uppercase tracking-widest text-emerald-800 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200">
-              Clearance Cycle Active
+              No-Dues Started
             </span>
             <h2 className="text-xl sm:text-2xl font-black text-navy tracking-tight">
-              Class Setup Completed!
+              Class Setup Complete!
             </h2>
             <p className="text-xs text-zinc-600 leading-relaxed">
-              Subjects, students, faculty mentors, and pre-flight checks are verified and the No-Due clearance cycle is live for{' '}
+              Subjects, students, and mentors are ready, and No-Dues clearance is now open for{' '}
               <strong className="text-navy">{classTitle} (Semester {semester})</strong>.
               {batchResult?.totalStudents ? ` ${batchResult.totalStudents} student clearance requests were created.` : ''}
             </p>
@@ -156,7 +156,7 @@ const Step7Initiation = ({
               className="border border-zinc-200 bg-white"
             >
               <RotateCcw size={13} />
-              <span>Setup Another Class</span>
+              <span>Set Up Another Class</span>
             </Button>
           </div>
         </div>
@@ -210,21 +210,21 @@ const Step7Initiation = ({
             <Rocket size={18} />
           </div>
           <div className="text-xs text-indigo-950 space-y-0.5">
-            <p className="font-bold text-sm">Launch No-Due Clearance Cycle</p>
+            <p className="font-bold text-sm">Start No-Dues Clearance</p>
             <p className="text-indigo-900/80 leading-relaxed">
-              Launching activates live No-Due clearance requests for all enrolled students in <strong>{classTitle}</strong> across configured subject faculty, mentors, class teacher, and co-curricular coordinators.
+              Starting this creates No-Dues requests for all students in <strong>{classTitle}</strong> across their subject teachers, mentors, class teacher, and coordinators.
             </p>
           </div>
         </div>
 
-        {/* Verified Summary Grid + Curriculum + Deadline Option */}
+        {/* Summary Grid + Subjects + Deadline Option */}
         <div className="p-4 rounded-2xl bg-slate-50 border border-slate-300/90 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-black uppercase tracking-wider text-navy">
-              Verified Section Summary
+              Class Summary
             </h3>
             <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-100 text-indigo-900 border border-indigo-300/80">
-              {subjectAssignments.length} Active Subjects
+              {subjectAssignments.length} Subjects
             </span>
           </div>
 
@@ -283,7 +283,7 @@ const Step7Initiation = ({
           <div className="pt-2 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <label htmlFor="wizard-deadline" className="text-xs font-bold text-navy flex items-center gap-1.5">
               <Calendar size={14} className="text-indigo-700" />
-              <span>Target Completion Deadline (Optional)</span>
+              <span>Target Completion Date (Optional)</span>
             </label>
             <input
               id="wizard-deadline"
@@ -319,7 +319,7 @@ const Step7Initiation = ({
           loading={isInitiating}
           className="w-full sm:w-auto"
         >
-          {isInitiating ? 'Launching Cycle...' : 'Launch Clearance Cycle →'}
+          {isInitiating ? 'Starting...' : 'Start No-Dues Clearance →'}
         </Button>
       </div>
     </>

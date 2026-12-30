@@ -146,7 +146,7 @@ const WizardImportPanel = ({
           className="self-start sm:self-auto !border-slate-300 !bg-white !text-slate-800 hover:!bg-slate-100"
         >
           {downloading ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
-          <span>{downloading ? 'Downloading...' : 'Excel Template'}</span>
+          <span>{downloading ? 'Downloading...' : 'Download Sample'}</span>
         </Button>
       </div>
 
@@ -155,7 +155,7 @@ const WizardImportPanel = ({
         <FileDropzone
           accept=".csv,.xlsx,.xls"
           label={dropLabel}
-          subtitle="Supports .xlsx, .xls, or .csv — headers are validated before saving"
+          subtitle="Supports .xlsx, .xls, or .csv — columns are checked before saving"
           loading={isAnalyzing}
           onFileSelect={handleFileSelect}
         />
@@ -166,10 +166,10 @@ const WizardImportPanel = ({
         <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex items-start gap-2.5">
           <AlertTriangle size={15} className="text-amber-600 shrink-0 mt-0.5" />
           <div className="min-w-0 flex-1 space-y-1">
-            <p className="font-bold">Spreadsheet Format Issue</p>
+            <p className="font-bold">File Format Issue</p>
             <p className="text-amber-800 leading-relaxed">{analysisError}</p>
             <p className="text-[11px] text-amber-700 font-medium">
-              Need more time to prepare the sheet? You can skip this step now and import anytime from the Class page.
+              Need time to prepare the file? You can skip this step and upload it anytime from the Class page.
             </p>
           </div>
         </div>
@@ -235,8 +235,8 @@ const WizardImportPanel = ({
               {validRows.length > 0
                 ? errorRows.length > 0
                   ? `${errorRows.length} invalid row(s) will be skipped.`
-                  : 'All rows match template format.'
-                : 'No valid rows detected. Please verify column headers or skip for now.'}
+                  : 'All rows look good.'
+                : 'No valid rows found. Check the column names or skip for now.'}
             </span>
             <div className="flex items-center gap-2">
               <Button type="button" variant="ghost" size="xs" onClick={handleReset} disabled={isCommitting}>

@@ -367,10 +367,10 @@ const DepartmentClasses = () => {
               variant="secondary"
               size="sm"
               className="bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100 hover:border-indigo-300"
-              title="Launch Class Setup Wizard with Timetable PDF auto-detection"
+              title="Open Setup to auto-fill classes from a timetable PDF"
             >
               <Wand2 size={14} className="text-indigo-600" />
-              <span>Setup Wizard</span>
+              <span>Setup</span>
             </Button>
           </Link>
 
@@ -492,9 +492,9 @@ const DepartmentClasses = () => {
                <Wand2 size={32} />
              </div>
              <div>
-               <h3 className="text-xl font-black text-navy tracking-tight">No Academic Groups Configured Yet</h3>
+               <h3 className="text-xl font-black text-navy tracking-tight">No Classes Added Yet</h3>
                <p className="text-xs text-muted-foreground mt-1.5 max-w-md mx-auto leading-relaxed">
-                 Get started by establishing this department's academic structure. Auto-detect sections, class teachers, and subjects from your institutional timetable PDF or configure manually.
+                 Get started by adding classes for this department. Upload a timetable PDF to detect classes, class teachers, and subjects automatically, or add one manually.
                </p>
              </div>
              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -505,7 +505,7 @@ const DepartmentClasses = () => {
                    className="bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-2 font-bold shadow-md shadow-indigo-600/20"
                  >
                    <Wand2 size={16} />
-                   <span>Launch Class Setup Wizard</span>
+                   <span>Open Class Setup</span>
                  </Button>
                </Link>
                <Button
@@ -635,12 +635,12 @@ const DepartmentClasses = () => {
                     </div>
                     <div>
                       <p className="text-sm font-bold text-foreground">No sections created in Semester {activeSemester} yet</p>
-                      <p className="text-xs text-muted-foreground mt-1">Establish sections using the Setup Wizard or create a single section manually.</p>
+                      <p className="text-xs text-muted-foreground mt-1">Add classes using Setup or create a single class manually.</p>
                     </div>
                     <div className="flex items-center justify-center gap-3 pt-1">
                       <Link to={isHod ? (deptId ? `/hod/setup?dept=${deptId}` : '/hod/setup') : (deptId ? `/admin/setup?dept=${deptId}` : '/admin/setup')} className="inline-flex">
                         <Button variant="secondary" size="sm" className="bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100">
-                          <Wand2 size={14} /> Setup Wizard
+                          <Wand2 size={14} /> Setup
                         </Button>
                       </Link>
                       <Button

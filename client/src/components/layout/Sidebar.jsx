@@ -27,7 +27,7 @@ const NAV_CONFIG = {
     ]},
     { label: 'Academic', icon: BookOpen, items: [
       { label: 'Classes', path: '/admin/classes', icon: GraduationCap },
-      { label: 'Setup Wizard', path: '/admin/setup', icon: Wand2 },
+      { label: 'Setup', path: '/admin/setup', icon: Wand2 },
       { label: 'Subjects', path: '/admin/subjects', icon: BookOpen },
       { label: 'Batches', path: '/admin/batches', icon: Layers },
       { label: 'Co-Curricular', path: '/admin/co-curricular', icon: ClipboardCheck },
@@ -44,7 +44,7 @@ const NAV_CONFIG = {
     { label: 'Approvals (Dept.)', path: '/faculty/pending', icon: ClipboardCheck },
     { label: 'Academic', icon: BookOpen, items: [
       { label: 'Classes', path: '/hod/classes', icon: GraduationCap },
-      { label: 'Setup Wizard', path: '/hod/setup', icon: Wand2 },
+      { label: 'Setup', path: '/hod/setup', icon: Wand2 },
       { label: 'Subjects', path: '/hod/subjects', icon: BookOpen },
       { label: 'Co-Curricular', path: '/hod/co-curricular', icon: ClipboardCheck },
     ]},
